@@ -1,0 +1,42 @@
+{
+  "name": "@tcarisland/web-drafter",
+  "version": "1.0.0",
+  "description": "A small in-browser shape editor with straight edges, bezier curves, multi-select and copy/paste. Plain JS core plus a React component.",
+  "license": "MIT",
+  "author": "Thor Arisland",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tcarisland/web-drafter.git"
+  },
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./react": {
+      "types": "./src/react.d.ts",
+      "default": "./src/react.js"
+    },
+    "./style.css": "./src/style.css"
+  },
+  "files": [
+    "src"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "start": "./serve.sh"
+  }
+}

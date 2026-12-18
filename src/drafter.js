@@ -1,5 +1,141 @@
-(function () {
-  'use strict';
+// Web Drafter: a small shape editor with straight edges and bezier curves.
+//
+//   import { createDrafter } from '@tcarisland/web-drafter';
+//   const drafter = createDrafter(element, { onChange: (shapes) => {} });
+//   drafter.destroy();
+//
+// Everything lives inside `element`: the toolbar, canvas and side panel are
+// built there, and keyboard shortcuts only apply while the drafter has focus.
+
+// ---------------------------------------------------------------- tiny SVG helper
+//
+// Just enough of an SVG.js-like chaining API for the renderer below.
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgNode(parent, tag, attrs) {
+  const node = document.createElementNS(SVG_NS, tag);
+  Object.keys(attrs || {}).forEach((k) => node.setAttribute(k, attrs[k]));
+  parent.appendChild(node);
+  return wrap(node);
+}
+
+function wrap(node) {
+  const set = (k, v) => { if (v !== undefined && v !== null) node.setAttribute(k, v); };
+  const w = {
+    node,
+    attr(k, v) { set(k, v); return w; },
+    addClass(c) { node.classList.add(c); return w; },
+    fill(f) {
+      if (typeof f === 'string') set('fill', f);
+      else { set('fill', f.color); set('fill-opacity', f.opacity); }
+      return w;
+    },
+    stroke(s) {
+      if (typeof s === 'string') { set('stroke', s); return w; }
+      set('stroke', s.color); set('stroke-opacity', s.opacity); set('stroke-width', s.width);
+      set('stroke-linejoin', s.linejoin); set('stroke-linecap', s.linecap); set('stroke-dasharray', s.dasharray);
+      return w;
+    },
+    // circles and rects only
+    center(x, y) {
+      if (node.tagName === 'circle') { set('cx', x); set('cy', y); }
+      else { set('x', x - node.getAttribute('width') / 2); set('y', y - node.getAttribute('height') / 2); }
+      return w;
+    },
+    move(x, y) { set('x', x); set('y', y); return w; },
+    rotate(deg) {
+      const cx = +node.getAttribute('x') + node.getAttribute('width') / 2;
+      const cy = +node.getAttribute('y') + node.getAttribute('height') / 2;
+      set('transform', `rotate(${deg} ${cx} ${cy})`);
+      return w;
+    }
+  };
+  return w;
+}
+
+function svgLayer(svg) {
+  const g = svgNode(svg, 'g').node;
+  return {
+    node: g,
+    clear() { while (g.firstChild) g.removeChild(g.firstChild); },
+    path(d) { return svgNode(g, 'path', { d }); },
+    circle(size) { return svgNode(g, 'circle', { r: size / 2 }); },
+    rect(width, height) { return svgNode(g, 'rect', { width, height }); },
+    line(x1, y1, x2, y2) { return svgNode(g, 'line', { x1, y1, x2, y2 }); }
+  };
+}
+
+// ---------------------------------------------------------------- markup
+
+const TEMPLATE = `
+  <header class="wd-toolbar">
+    <span class="wd-brand">Web Drafter</span>
+    <div class="wd-tools" role="group" aria-label="Tools">
+      <button type="button" data-tool="move" title="Move shapes (V)">Move <kbd>V</kbd></button>
+      <button type="button" data-tool="draw" title="Draw shapes (P)">Draw <kbd>P</kbd></button>
+      <button type="button" data-tool="edit" title="Edit points and curves (A)">Edit <kbd>A</kbd></button>
+    </div>
+    <span class="wd-sep"></span>
+    <button type="button" class="wd-btn-finish" title="Finish the shape (Enter or double-click)">Finish</button>
+    <button type="button" class="wd-btn-cancel" title="Cancel the shape (Esc)">Cancel</button>
+    <button type="button" class="wd-btn-undo" title="Undo (Cmd/Ctrl+Z)">Undo</button>
+    <button type="button" class="wd-btn-delete" title="Delete the selection (Delete)">Delete</button>
+    <button type="button" class="wd-btn-copy" title="Copy the selected shapes (Cmd/Ctrl+C)">Copy</button>
+    <button type="button" class="wd-btn-paste" title="Paste (Cmd/Ctrl+V)">Paste</button>
+    <span class="wd-sep"></span>
+    <label class="wd-check"><input type="checkbox" class="wd-snap" checked> Snap to grid</label>
+    <span class="wd-spacer"></span>
+    <button type="button" class="wd-btn-clear">Clear all</button>
+    <button type="button" class="wd-btn-export wd-primary">Export SVG</button>
+  </header>
+
+  <div class="wd-main">
+    <div class="wd-canvas"></div>
+
+    <aside class="wd-panel">
+      <section>
+        <h2>Style</h2>
+        <p class="wd-muted wd-style-target"></p>
+        <div class="wd-field"><span>Fill</span><input type="color" class="wd-fill"></div>
+        <div class="wd-field"><span>Fill opacity</span><input type="range" class="wd-fill-opacity" min="0" max="1" step="0.05"><output data-for="fill-opacity"></output></div>
+        <div class="wd-field"><span>Stroke</span><input type="color" class="wd-stroke"></div>
+        <div class="wd-field"><span>Stroke opacity</span><input type="range" class="wd-stroke-opacity" min="0" max="1" step="0.05"><output data-for="stroke-opacity"></output></div>
+        <div class="wd-field"><span>Stroke width</span><input type="range" class="wd-stroke-width" min="0" max="20" step="1"><output data-for="stroke-width"></output></div>
+      </section>
+
+      <section class="wd-grow">
+        <h2>Shapes</h2>
+        <p class="wd-muted wd-empty">None yet. Click on the canvas to start one.</p>
+        <ul class="wd-polylist"></ul>
+      </section>
+
+      <section class="wd-details" hidden>
+        <h2 class="wd-details-title"></h2>
+        <ol class="wd-details-points"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="wd-statusbar">
+    <span class="wd-hint"></span>
+    <span class="wd-coords"></span>
+  </footer>
+`;
+
+// ---------------------------------------------------------------- the editor
+
+/**
+ * Build a drafter inside `root`.
+ * options:
+ *   shapes     initial shapes, as returned by getShapes()
+ *   onChange   called with the shapes whenever they change
+ *   filename   name for "Export SVG" downloads (default "drawing.svg")
+ */
+export function createDrafter(root, options = {}) {
+  root.classList.add('web-drafter');
+  if (!root.hasAttribute('tabindex')) root.setAttribute('tabindex', '0');
+  root.innerHTML = TEMPLATE;
 
   const GRID = 10;          // snap size in px
   const CLOSE_RADIUS = 10;  // how close to the first node a click must be to close the shape
@@ -15,7 +151,7 @@
     edit: { key: 'a', label: 'Edit' }
   };
 
-  const $ = (id) => document.getElementById(id);
+  const $ = (name) => root.querySelector('.wd-' + name);
 
   // ---------------------------------------------------------------- state
   //
@@ -42,9 +178,10 @@
   let flashTimer = null;
 
   const canvasEl = $('canvas');
-  const draw = SVG('canvas').size('100%', '100%');
-  const shapesLayer = draw.group();
-  const overlayLayer = draw.group().attr('pointer-events', 'none');
+  const svgEl = svgNode(canvasEl, 'svg', { width: '100%', height: '100%' }).node;
+  const shapesLayer = svgLayer(svgEl);
+  const overlayLayer = svgLayer(svgEl);
+  overlayLayer.node.setAttribute('pointer-events', 'none');
 
   const controls = {
     fill: $('fill'),
@@ -545,7 +682,7 @@
     const url = URL.createObjectURL(new Blob([svgMarkup(state.shapes)], { type: 'image/svg+xml' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'drawing.svg';
+    a.download = options.filename || 'drawing.svg';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -562,9 +699,9 @@
   }
 
   function updateOutputs() {
-    document.querySelectorAll('output').forEach((o) => {
-      const input = $(o.htmlFor.value);
-      o.textContent = input.id === 'stroke-width' ? input.value + 'px' : Math.round(input.value * 100) + '%';
+    root.querySelectorAll('output').forEach((o) => {
+      const input = $(o.dataset.for);
+      o.textContent = o.dataset.for === 'stroke-width' ? input.value + 'px' : Math.round(input.value * 100) + '%';
     });
   }
 
@@ -788,15 +925,25 @@
     $('btn-paste').disabled = !clipboard || !!c;
     $('btn-clear').disabled = !state.shapes.length && !c;
     $('btn-export').disabled = !state.shapes.length;
-    document.querySelectorAll('[data-tool]').forEach((b) => {
+    root.querySelectorAll('[data-tool]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tool === state.tool);
       b.setAttribute('aria-pressed', b.dataset.tool === state.tool);
     });
-    canvasEl.className = (snapOn() ? 'grid ' : '') + 'tool-' + state.tool +
+    canvasEl.className = 'wd-canvas ' + (snapOn() ? 'grid ' : '') + 'tool-' + state.tool +
       (hover ? ' on-handle' : '') + (drag && drag.moved && drag.type !== 'marquee' ? ' dragging' : '');
   }
 
+  let lastShapesJson = JSON.stringify(state.shapes);
+  function notifyChange() {
+    if (!options.onChange) return;
+    const json = JSON.stringify(state.shapes);
+    if (json === lastShapesJson) return;
+    lastShapesJson = json;
+    options.onChange(JSON.parse(json));
+  }
+
   function render() {
+    notifyChange();
     renderShapes();
     renderOverlay();
     renderList();
@@ -887,8 +1034,8 @@
     if (e.button !== 0) return;
     const p = readPointer(e);
     pointer = p;
-    e.preventDefault(); // also stops focus moving, so take it off the panel by hand
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    e.preventDefault(); // also stops focus moving, so move it to the drafter by hand
+    root.focus({ preventScroll: true });
 
     if (state.tool === 'draw') { penDown(p, e); return; }
 
@@ -998,11 +1145,11 @@
     renderButtons();
   }
 
-  window.addEventListener('mousemove', (e) => {
+  function onWindowMove(e) {
     if (drag) applyDrag(readPointer(e));
-  });
+  }
 
-  window.addEventListener('mouseup', () => {
+  function onWindowUp() {
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -1021,7 +1168,7 @@
       return;
     }
     render();
-  });
+  }
 
   // pressing or releasing Shift updates the lock without moving the mouse
   function setShift(on) {
@@ -1034,8 +1181,8 @@
       renderStatus();
     }
   }
-  document.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(false); });
-  window.addEventListener('blur', () => setShift(false));
+  root.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(false); });
+  const onWindowBlur = () => setShift(false);
 
   // ---------------------------------------------------------------- pointer: hovering
 
@@ -1081,7 +1228,7 @@
     else deleteShapes(state.selection.slice());
   }
 
-  document.addEventListener('keydown', (e) => {
+  root.addEventListener('keydown', (e) => {
     if (e.key === 'Shift') { setShift(true); return; }
     // only text fields keep their keys; sliders, color pickers and buttons don't block shortcuts
     const t = e.target;
@@ -1124,7 +1271,7 @@
 
   // ---------------------------------------------------------------- toolbar
 
-  document.querySelectorAll('[data-tool]').forEach((b) => {
+  root.querySelectorAll('[data-tool]').forEach((b) => {
     b.addEventListener('click', () => setTool(b.dataset.tool));
   });
   $('btn-finish').addEventListener('click', () => finish());
@@ -1137,6 +1284,47 @@
   $('btn-export').addEventListener('click', exportSvg);
   $('snap').addEventListener('change', renderButtons);
 
+  // initial shapes from the host
+  if (Array.isArray(options.shapes)) loadShapes(options.shapes);
+
+  window.addEventListener('mousemove', onWindowMove);
+  window.addEventListener('mouseup', onWindowUp);
+  window.addEventListener('blur', onWindowBlur);
+
+  function loadShapes(shapes) {
+    state.shapes = clone(shapes);
+    state.nextId = state.shapes.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+    state.selection = [];
+    state.nodeSel = [];
+    state.current = null;
+    lastShapesJson = JSON.stringify(state.shapes);
+  }
+
   syncStyleControls();
   render();
-})();
+
+  return {
+    /** The current shapes, as plain data (safe to store and pass back to setShapes). */
+    getShapes: () => clone(state.shapes),
+    /** Replace the drawing. Undoable. */
+    setShapes(shapes) {
+      pushHistory();
+      loadShapes(shapes);
+      syncStyleControls();
+      render();
+    },
+    /** The drawing as an SVG document string. */
+    toSvg: () => svgMarkup(state.shapes),
+    /** Download the drawing as an SVG file. */
+    exportSvg,
+    /** Remove the editor and all its listeners. */
+    destroy() {
+      window.removeEventListener('mousemove', onWindowMove);
+      window.removeEventListener('mouseup', onWindowUp);
+      window.removeEventListener('blur', onWindowBlur);
+      clearTimeout(flashTimer);
+      root.innerHTML = '';
+      root.classList.remove('web-drafter');
+    }
+  };
+}

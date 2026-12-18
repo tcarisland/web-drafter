@@ -1,12 +1,68 @@
 # Web-Drafter
 
-A small shape drafting tool in the browser, with straight edges and bezier curves, built on [SVG.js](https://svgdotjs.github.io/).
+A small shape drafting tool in the browser, with straight edges and bezier curves. Plain JavaScript with no dependencies, plus a React component for embedding in Next.js and other React apps.
 
-## Running
+## Running the demo
 
-Open `index.html` in a browser. No server or build step is needed.
+Run `./serve.sh` (or `npm start`) and open http://localhost:8000. Give a port number to use another port, for example `./serve.sh 3000`. Stop it with Ctrl+C.
 
-To serve it on localhost instead, run `./serve.sh` and open http://localhost:8000. Give a port number to use another port, for example `./serve.sh 3000`. Stop it with Ctrl+C.
+The demo has to be served: browsers don't load ES modules from `file://`, so opening `index.html` directly won't work.
+
+## Using it in a Next.js app
+
+Install from GitHub at a version tag:
+
+```sh
+npm install github:tcarisland/web-drafter#v1.0.0
+```
+
+Then use the component in any page. It's a client component, so it can be imported straight into a server component page:
+
+```tsx
+// app/drafter/page.tsx
+import { WebDrafter } from '@tcarisland/web-drafter/react';
+import '@tcarisland/web-drafter/style.css';
+
+export default function DrafterPage() {
+  return (
+    <div style={{ height: 600 }}>
+      <WebDrafter onChange={(shapes) => console.log(shapes)} />
+    </div>
+  );
+}
+```
+
+The drafter fills its container, so give the container a height. In the Pages Router, import the stylesheet in `pages/_app.tsx` instead.
+
+Props, all optional:
+
+| Prop | |
+|---|---|
+| `initialShapes` | Drawing to start with (an array from `onChange` or `getShapes()`). Only read on mount. |
+| `onChange(shapes)` | Called whenever the shapes change. The shapes are plain JSON, ready to store. |
+| `onReady(drafter)` | Receives the API below once mounted. |
+| `filename` | Name for "Export SVG" downloads. Default `drawing.svg`. |
+| `className`, `style` | Applied to the container. |
+
+### Without React
+
+```js
+import { createDrafter } from '@tcarisland/web-drafter';
+import '@tcarisland/web-drafter/style.css';
+
+const drafter = createDrafter(document.getElementById('app'), { onChange: (shapes) => {} });
+drafter.getShapes();        // current shapes as plain data
+drafter.setShapes(shapes);  // replace the drawing (undoable)
+drafter.toSvg();            // SVG document string
+drafter.exportSvg();        // download it
+drafter.destroy();          // remove the editor and its listeners
+```
+
+Keyboard shortcuts only apply while the drafter has focus (click it), so they don't interfere with the rest of the page. Several drafters can live on one page.
+
+### Releasing a new version
+
+Bump `version` in `package.json`, commit, tag it (`git tag v1.0.1`) and push the tag (`git push origin v1.0.1`). Apps update with `npm install github:tcarisland/web-drafter#v1.0.1`.
 
 ## Usage
 

@@ -1,0 +1,278 @@
+/* Web Drafter styles. Everything is scoped under .web-drafter so it can be
+   dropped into any page. The drafter fills its container: give the container
+   a height. */
+
+.web-drafter {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  min-height: 420px;
+  font-family: "Courier New", Courier, "Lucida Sans Typewriter", monospace;
+  font-size: 14px;
+  line-height: normal;
+  background: #3a3a3a;
+  color: #eee;
+  outline: none;
+}
+
+.web-drafter:focus-visible { box-shadow: inset 0 0 0 2px #2d6cdf; }
+
+.web-drafter *, .web-drafter *::before, .web-drafter *::after { box-sizing: border-box; }
+.web-drafter button, .web-drafter input { font: inherit; }
+
+/* ---------- toolbar */
+
+.web-drafter .wd-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #222;
+  border-bottom: 1px solid #000;
+}
+
+.web-drafter .wd-toolbar > *, .web-drafter .wd-toolbar button { white-space: nowrap; }
+
+.web-drafter .wd-brand {
+  font-weight: bold;
+  margin-right: 12px;
+}
+
+.web-drafter .wd-toolbar button {
+  margin: 0;
+  padding: 5px 8px;
+  background: #444;
+  color: #eee;
+  border: 1px solid #666;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.web-drafter .wd-toolbar button:hover:not(:disabled) { background: #555; }
+.web-drafter .wd-toolbar button:disabled { opacity: 0.4; cursor: default; }
+
+.web-drafter .wd-toolbar button.wd-primary {
+  background: #2d6cdf;
+  border-color: #4a86f0;
+}
+.web-drafter .wd-toolbar button.wd-primary:hover:not(:disabled) { background: #3a7af0; }
+
+.web-drafter .wd-tools {
+  display: flex;
+  border: 1px solid #666;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.web-drafter .wd-toolbar .wd-tools button {
+  border: none;
+  border-radius: 0;
+  border-right: 1px solid #666;
+}
+.web-drafter .wd-toolbar .wd-tools button:last-child { border-right: none; }
+
+.web-drafter .wd-toolbar .wd-tools button.active {
+  background: #eee;
+  color: #000;
+}
+.web-drafter .wd-tools button.active kbd { color: #444; border-color: #999; }
+
+.web-drafter kbd {
+  margin-left: 4px;
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #bbb;
+  background: none;
+  border: 1px solid #666;
+  border-radius: 3px;
+}
+
+.web-drafter .wd-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 6px;
+  background: #555;
+}
+
+.web-drafter .wd-spacer { flex: 1; }
+
+.web-drafter .wd-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+/* ---------- main area */
+
+.web-drafter .wd-main {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 12px;
+  padding: 12px;
+  min-height: 0;
+}
+
+.web-drafter .wd-canvas {
+  position: relative;
+  background-color: #fff;
+  border: 1px solid #000;
+  cursor: default;
+  user-select: none;
+  overflow: hidden;
+}
+
+.web-drafter .wd-canvas.grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.06) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+
+.web-drafter .wd-canvas svg { display: block; }
+.web-drafter .wd-canvas.tool-draw,
+.web-drafter .wd-canvas.tool-draw * { cursor: crosshair; }
+.web-drafter .wd-canvas.tool-move .shape { cursor: move; }
+.web-drafter .wd-canvas.tool-edit .shape { cursor: pointer; }
+.web-drafter .wd-canvas.on-handle,
+.web-drafter .wd-canvas.on-handle * { cursor: grab; }
+.web-drafter .wd-canvas.dragging,
+.web-drafter .wd-canvas.dragging * { cursor: grabbing; }
+
+/* ---------- side panel */
+
+.web-drafter .wd-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.web-drafter .wd-panel section {
+  padding: 10px 12px;
+  background: #2b2b2b;
+  border: 1px solid #555;
+  border-radius: 4px;
+}
+
+.web-drafter .wd-panel section[hidden] { display: none; }
+
+.web-drafter .wd-panel section.wd-grow {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+}
+
+.web-drafter .wd-details {
+  max-height: 30%;
+  overflow-y: auto;
+}
+
+.web-drafter .wd-panel h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #aaa;
+}
+
+.web-drafter .muted, .web-drafter .wd-muted { color: #999; }
+.web-drafter .wd-panel p { margin: 0 0 8px; }
+.web-drafter .wd-panel p[hidden] { display: none; }
+
+.web-drafter .wd-field {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.web-drafter .wd-field input[type=color] {
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #666;
+  background: none;
+  cursor: pointer;
+}
+
+.web-drafter .wd-field input[type=range] {
+  width: 100%;
+  min-width: 0;
+}
+
+.web-drafter .wd-field output {
+  text-align: right;
+  font-size: 12px;
+  color: #bbb;
+}
+
+.web-drafter .wd-polylist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.web-drafter .wd-polylist li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.web-drafter .wd-polylist li:hover { background: #3a3a3a; }
+.web-drafter .wd-polylist li.selected { background: #eee; color: #000; }
+.web-drafter .wd-polylist li.selected .muted { color: #555; }
+
+.web-drafter .swatch {
+  width: 16px;
+  height: 16px;
+  border: 3px solid;
+  border-radius: 3px;
+  flex: none;
+}
+
+.web-drafter .wd-polylist .name { flex: 1; }
+
+.web-drafter .wd-polylist .remove {
+  padding: 0 6px;
+  background: none;
+  border: none;
+  color: #e55;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.web-drafter .wd-polylist .remove:hover { color: #f88; }
+
+.web-drafter .wd-details-points {
+  margin: 0;
+  padding-left: 28px;
+  font-size: 12px;
+}
+
+.web-drafter .wd-details-points li.picked {
+  color: #7fb0ff;
+  font-weight: bold;
+}
+
+/* ---------- status bar */
+
+.web-drafter .wd-statusbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  background: #222;
+  border-top: 1px solid #000;
+  font-size: 13px;
+}
+
+.web-drafter .wd-hint.flash { color: #ffd54a; }
+.web-drafter .wd-coords { color: #aaa; white-space: pre; }
