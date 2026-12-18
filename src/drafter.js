@@ -73,6 +73,7 @@ const TEMPLATE = `
     <span class="wd-brand">Web Drafter</span>
     <div class="wd-tools" role="group" aria-label="Tools">
       <button type="button" data-tool="move" title="Move shapes (V)">Move <kbd>V</kbd></button>
+      <button type="button" data-tool="transform" title="Resize and rotate shapes (R)">Transform <kbd>R</kbd></button>
       <button type="button" data-tool="draw" title="Draw shapes (P)">Draw <kbd>P</kbd></button>
       <button type="button" data-tool="edit" title="Edit points and curves (A)">Edit <kbd>A</kbd></button>
     </div>
@@ -146,9 +147,12 @@ export function createDrafter(root, options = {}) {
   const DRAG_THRESHOLD = 3; // px the mouse must travel before a press counts as a drag
   const PASTE_OFFSET = 20;  // px each paste is shifted from the previous one
   const HISTORY_LIMIT = 200;
+  const ROTATE_RADIUS = 24; // how far outside a box corner a press still rotates
+  const ROTATE_SNAP = Math.PI / 12; // Shift snaps rotation to 15° steps
 
   const TOOLS = {
     move: { key: 'v', label: 'Move' },
+    transform: { key: 'r', label: 'Transform' },
     draw: { key: 'p', label: 'Draw' },
     edit: { key: 'a', label: 'Edit' }
   };
@@ -169,7 +173,7 @@ export function createDrafter(root, options = {}) {
     current: null,     // shape being drawn: { nodes, style }
     selection: [],     // ids of selected shapes
     nodeSel: [],       // selected nodes in the edit tool: { id, i }
-    handleSel: null,   // selected bezier handle: { id, i, side }, or null
+    handleSel: [],     // selected bezier handles: { id, i, side }
     nextId: 1,
     style: { fill: '#ffcc00', fillOpacity: 0.5, stroke: '#cc00cc', strokeOpacity: 1, strokeWidth: 2 }
   };
@@ -179,6 +183,8 @@ export function createDrafter(root, options = {}) {
   let drag = null;      // active drag, see the mousedown handlers
   let hover = null;     // { kind: 'node' | 'handle', id, i, side } under the pointer (edit tool)
   let flashTimer = null;
+  let pivot = null;     // transform tool origin point [x, y]; null means the selection's center
+  let xfHover = null;   // transform-tool part under the pointer: { type: 'scale' | 'rotate' | 'pivot', hx, hy }
 
   const canvasEl = $('canvas');
   const svgEl = svgNode(canvasEl, 'svg', { width: '100%', height: '100%' }).node;
@@ -295,20 +301,51 @@ export function createDrafter(root, options = {}) {
       const s = findShape(k.id);
       return s && isSelected(k.id) && k.i < s.nodes.length;
     });
-    const h = state.handleSel;
-    if (h) {
+    state.handleSel = state.handleSel.filter((h) => {
       const s = findShape(h.id);
-      if (!s || !isSelected(h.id) || !s.nodes[h.i] || !s.nodes[h.i][h.side]) state.handleSel = null;
-    }
+      return s && isSelected(h.id) && s.nodes[h.i] && s.nodes[h.i][h.side];
+    });
   }
 
-  const isHandleSel = (id, i, side) =>
-    !!state.handleSel && state.handleSel.id === id && state.handleSel.i === i && state.handleSel.side === side;
+  const isHandleSel = (id, i, side) => state.handleSel.some((h) => h.id === id && h.i === i && h.side === side);
+  const otherSide = (side) => (side === 'in' ? 'out' : 'in');
+
+  // a click on a point: Shift toggles it in the selection (points and handles
+  // together), a plain click on an unselected point selects only it.
+  // Returns whether the press should go on to drag the selection.
+  function pickNode(id, i, shift) {
+    if (shift) {
+      state.nodeSel = isNodeSel(id, i)
+        ? state.nodeSel.filter((k) => !(k.id === id && k.i === i))
+        : state.nodeSel.concat({ id, i });
+      return isNodeSel(id, i);
+    }
+    if (!isNodeSel(id, i)) {
+      state.nodeSel = [{ id, i }];
+      state.handleSel = [];
+    }
+    return true;
+  }
+
+  // the same for a handle
+  function pickHandle(id, i, side, shift) {
+    if (shift) {
+      state.handleSel = isHandleSel(id, i, side)
+        ? state.handleSel.filter((h) => !(h.id === id && h.i === i && h.side === side))
+        : state.handleSel.concat({ id, i, side });
+      return isHandleSel(id, i, side);
+    }
+    if (!isHandleSel(id, i, side)) {
+      state.handleSel = [{ id, i, side }];
+      state.nodeSel = [];
+    }
+    return true;
+  }
 
   function readPointer(e) {
     const r = canvasEl.getBoundingClientRect();
     const raw = [e.clientX - r.left, e.clientY - r.top];
-    return { raw, pos: raw.map(snap), shift: e.shiftKey, alt: e.altKey };
+    return { raw, pos: raw.map(snap), shift: e.shiftKey, alt: e.altKey, mod: e.metaKey || e.ctrlKey };
   }
 
   const lastNode = () => state.current.nodes[state.current.nodes.length - 1];
@@ -411,8 +448,11 @@ export function createDrafter(root, options = {}) {
       else cancel();
     }
     state.nodeSel = [];
+    state.handleSel = [];
     state.tool = tool;
     hover = null;
+    xfHover = null;
+    pivot = null;
     syncStyleControls();
     render();
   }
@@ -445,8 +485,8 @@ export function createDrafter(root, options = {}) {
       state.current = null;
       syncStyleControls();
       render();
-    } else if (state.handleSel) {
-      state.handleSel = null;
+    } else if (state.handleSel.length) {
+      state.handleSel = [];
       render();
     } else if (state.nodeSel.length) {
       state.nodeSel = [];
@@ -461,6 +501,7 @@ export function createDrafter(root, options = {}) {
   function setSelection(ids, nodeSel) {
     if (ids.length && state.current) return; // don't interrupt a shape in progress
     state.selection = ids;
+    pivot = null;
     if (nodeSel) state.nodeSel = nodeSel;
     pruneNodeSel();
     hover = null;
@@ -485,6 +526,7 @@ export function createDrafter(root, options = {}) {
   // or nodes inside the box (edit tool)
   function selectInRect(r, additive) {
     if (state.tool === 'edit') {
+      if (!additive) state.handleSel = [];
       const hits = [];
       state.shapes.forEach((s) => s.nodes.forEach((n, i) => { if (inRect(n.p, r)) hits.push({ id: s.id, i }); }));
       const nodes = additive
@@ -518,15 +560,23 @@ export function createDrafter(root, options = {}) {
   }
 
   function nudge(dx, dy) {
-    if (state.tool === 'edit' && state.nodeSel.length) {
+    if (state.handleSel.length || (state.tool === 'edit' && state.nodeSel.length)) {
       pushHistory();
       state.nodeSel.forEach((k) => {
         const n = findShape(k.id).nodes[k.i];
         n.p = [n.p[0] + dx, n.p[1] + dy];
       });
+      // a handle whose point also moved has already come along
+      state.handleSel.forEach((h) => {
+        if (isNodeSel(h.id, h.i)) return;
+        const n = findShape(h.id).nodes[h.i];
+        n[h.side] = [n[h.side][0] + dx, n[h.side][1] + dy];
+        n.smooth = false;
+      });
     } else if (state.selection.length) {
       pushHistory();
       selectedShapes().forEach((s) => { s.nodes = translateNodes(s.nodes, dx, dy); });
+      if (pivot) pivot = [pivot[0] + dx, pivot[1] + dy];
     } else {
       return;
     }
@@ -557,29 +607,47 @@ export function createDrafter(root, options = {}) {
     render();
   }
 
-  // Delete in the edit tool: remove the selected points; a shape left with too
-  // few points to close is removed entirely
+  // Delete: remove the selected points, and straighten the edges of the
+  // selected handles (each handle goes with its partner at the edge's other
+  // end). A shape left with too few points to close is removed entirely; one
+  // that would only lose curves that way keeps them.
   function deleteSelectedNodes() {
-    if (!state.nodeSel.length) return;
+    const nPoints = state.nodeSel.length;
+    if (!nPoints && !state.handleSel.length) return;
     pushHistory();
-    const count = state.nodeSel.length;
-    let removed = 0;
+    let removed = 0, kept = 0, nHandles = 0;
     selectedShapes().forEach((s) => {
-      const keep = s.nodes.filter((_, i) => !isNodeSel(s.id, i));
-      if (keep.length === s.nodes.length) return;
+      const handles = state.handleSel.filter((h) => h.id === s.id);
+      const nodes = clone(s.nodes), N = nodes.length;
+      handles.forEach((h) => {
+        const j = h.side === 'out' ? (h.i + 1) % N : (h.i - 1 + N) % N;
+        nodes[h.i][h.side] = null;
+        nodes[j][otherSide(h.side)] = null;
+        nodes[h.i].smooth = nodes[j].smooth = false;
+      });
+      const keep = nodes.filter((_, i) => !isNodeSel(s.id, i));
+      if (keep.length === N && !handles.length) return;
       if (canClose(keep)) {
         s.nodes = keep;
-      } else {
+        nHandles += handles.length;
+      } else if (keep.length < N) {
         state.shapes = state.shapes.filter((x) => x !== s);
         removed++;
+      } else {
+        kept++;
       }
     });
     state.nodeSel = [];
+    state.handleSel = [];
     state.selection = state.selection.filter((id) => findShape(id));
     hover = null;
     syncStyleControls();
     render();
-    flash('Deleted ' + plural(count, 'point') + (removed ? ' and ' + plural(removed, 'shape') + ' left too small' : '') + '. Undo with ⌘/Ctrl+Z.');
+    const what = [nPoints && plural(nPoints, 'point'), nHandles && plural(nHandles, 'handle')].filter(Boolean).join(' and ');
+    flash((what ? 'Deleted ' + what : 'Nothing deleted') +
+      (removed ? ' and ' + plural(removed, 'shape') + ' left too small' : '') +
+      (kept ? '. ' + plural(kept, 'shape') + ' kept their curves: a shape needs at least 3 points, or 2 with a curve' : '') +
+      '. Undo with ⌘/Ctrl+Z.');
   }
 
   // remove a handle and its partner at the other end of the same edge,
@@ -597,7 +665,7 @@ export function createDrafter(root, options = {}) {
       nodes[k][sd] = null;
       nodes[k].smooth = false;
     });
-    state.handleSel = null;
+    state.handleSel = [];
     hover = null;
     render();
   }
@@ -635,7 +703,7 @@ export function createDrafter(root, options = {}) {
       a.out = third;
       b.in = neg(third);
     });
-    state.handleSel = null;
+    state.handleSel = [];
     hover = null;
     render();
     flash('Added curve handles to ' + plural(straight.length, 'edge') + '. Drag them to bend.');
@@ -665,7 +733,7 @@ export function createDrafter(root, options = {}) {
       b.in = null;
       a.smooth = b.smooth = false;
     });
-    state.handleSel = null;
+    state.handleSel = [];
     hover = null;
     render();
     flash('Straightened ' + plural(curved.length, 'edge') + '.');
@@ -682,7 +750,7 @@ export function createDrafter(root, options = {}) {
     if (!a.out) a.out = third;
     if (!b.in) b.in = neg(third);
     state.nodeSel = [];
-    state.handleSel = null;
+    state.handleSel = [];
     hover = null;
     render();
     flash('Drag the new handles to bend the edge.');
@@ -730,6 +798,92 @@ export function createDrafter(root, options = {}) {
     render();
   }
 
+  // ---------------------------------------------------------------- actions: transform
+  //
+  // The transform tool draws a box around the selection with 8 resize squares
+  // and an origin point (the pivot). Dragging a square resizes from the
+  // opposite side, or from the origin with Cmd/Ctrl (or Alt); dragging just
+  // outside a corner rotates around the origin. Transforms are baked into the
+  // nodes, so the box is always upright around what is selected.
+
+  const BOX_HANDLES = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+
+  // the selection's bounding box, curves included: { x0, y0, x1, y1 }, or null
+  function selectionBox() {
+    const pts = [].concat(...selectedShapes().map((s) => outlinePoints(s.nodes, 16)));
+    if (!pts.length) return null;
+    const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  }
+
+  // the point of box b at (hx, hy), each -1 (left/top), 0 (middle) or 1 (right/bottom)
+  const boxPoint = (b, hx, hy) => [
+    hx < 0 ? b.x0 : hx > 0 ? b.x1 : (b.x0 + b.x1) / 2,
+    hy < 0 ? b.y0 : hy > 0 ? b.y1 : (b.y0 + b.y1) / 2
+  ];
+
+  const pivotPos = (b) => pivot || boxPoint(b, 0, 0);
+
+  // which resize squares a box shows: no middle ones when it is too small for them
+  const boxHandles = (b) => BOX_HANDLES.filter(([hx, hy]) =>
+    (hx && hy) || (hx ? b.y1 - b.y0 : b.x1 - b.x0) >= 24);
+
+  // the transform-tool part under raw: pivot, then resize squares, then rotate zones
+  function xformAt(raw) {
+    if (state.tool !== 'transform' || state.current) return null;
+    const b = selectionBox();
+    if (!b) return null;
+    if (dist(raw, pivotPos(b)) <= HANDLE_RADIUS) return { type: 'pivot' };
+    const handles = boxHandles(b).sort((u, v) => Math.abs(v[0] * v[1]) - Math.abs(u[0] * u[1])); // corners first
+    const h = handles.find(([hx, hy]) => dist(raw, boxPoint(b, hx, hy)) <= HANDLE_RADIUS);
+    if (h) return { type: 'scale', hx: h[0], hy: h[1] };
+    if (inRect(raw, b)) return null;
+    const c = BOX_HANDLES.find(([hx, hy]) => hx && hy && dist(raw, boxPoint(b, hx, hy)) <= ROTATE_RADIUS);
+    if (c) return { type: 'rotate', hx: c[0], hy: c[1] };
+    // just outside a flat side also rotates
+    const dx = raw[0] < b.x0 ? b.x0 - raw[0] : raw[0] > b.x1 ? raw[0] - b.x1 : 0;
+    const dy = raw[1] < b.y0 ? b.y0 - raw[1] : raw[1] > b.y1 ? raw[1] - b.y1 : 0;
+    if (!dx && dy && dy <= ROTATE_RADIUS) return { type: 'rotate', hx: 0, hy: raw[1] < b.y0 ? -1 : 1 };
+    if (!dy && dx && dx <= ROTATE_RADIUS) return { type: 'rotate', hx: raw[0] < b.x0 ? -1 : 1, hy: 0 };
+    return null;
+  }
+
+  // where the origin goes for a press at p: onto a box corner, edge middle or
+  // the center when close to one, else the grid
+  function pivotTarget(p, b) {
+    const pts = BOX_HANDLES.concat([[0, 0]]).map(([hx, hy]) => boxPoint(b, hx, hy));
+    const near = pts.find((q) => dist(q, p.raw) <= HANDLE_RADIUS);
+    return near ? near.slice() : p.pos.slice();
+  }
+
+  // apply the linear map m = [a, b, c, d] around center c0 to shapes'
+  // original nodes: p -> c0 + m(p - c0); handles (relative) -> m(handle)
+  function applyLinear(orig, m, c0) {
+    const L = (v) => [round(m[0] * v[0] + m[1] * v[1]), round(m[2] * v[0] + m[3] * v[1])];
+    Object.keys(orig).forEach((id) => {
+      const s = findShape(Number(id));
+      if (!s) return;
+      s.nodes = orig[id].map((n) => Object.assign({}, n, {
+        p: add(c0, L(sub(n.p, c0))).map(round),
+        in: n.in && L(n.in),
+        out: n.out && L(n.out)
+      }));
+    });
+    return (q) => add(c0, L(sub(q, c0))); // the map, for drawing the box while dragging
+  }
+
+  // Shift+H / Shift+V: mirror the selection around the origin point
+  function flipSelection(horizontal) {
+    const b = selectionBox();
+    if (!b || state.current) return;
+    pushHistory();
+    const orig = {};
+    selectedShapes().forEach((s) => { orig[s.id] = clone(s.nodes); });
+    applyLinear(orig, horizontal ? [-1, 0, 0, 1] : [1, 0, 0, -1], pivotPos(b));
+    render();
+    flash('Flipped ' + (horizontal ? 'horizontally' : 'vertically') + '.');
+  }
+
   // ---------------------------------------------------------------- actions: clipboard
 
   function copySelection(cut) {
@@ -759,6 +913,7 @@ export function createDrafter(root, options = {}) {
     });
     if (state.tool === 'draw') state.tool = 'move';
     state.selection = ids;
+    pivot = null;
     state.nodeSel = [];
     syncStyleControls();
     render();
@@ -771,7 +926,7 @@ export function createDrafter(root, options = {}) {
     if (!history.length || drag) return;
     const snap = JSON.parse(history.pop());
     Object.assign(state, snap);
-    state.handleSel = null;
+    state.handleSel = [];
     hover = null;
     clearTimeout(flashTimer);
     flashTimer = null;
@@ -882,6 +1037,37 @@ export function createDrafter(root, options = {}) {
     });
   }
 
+  function renderTransformBox() {
+    const xforming = drag && (drag.type === 'scale' || drag.type === 'rotate') && drag.map;
+    const b = xforming ? drag.box : selectionBox();
+    if (!b) return;
+    const blue = '#2d6cdf';
+    // while resizing or rotating, the starting box follows the transform
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([hx, hy]) => {
+      const q = boxPoint(b, hx, hy);
+      return xforming ? drag.map(q) : q;
+    });
+    overlayLayer.path('M' + corners.map(fmt).join('L') + 'Z').fill('none').stroke({ color: blue, width: 1 });
+    if (!xforming) {
+      boxHandles(b).forEach(([hx, hy]) => {
+        const q = boxPoint(b, hx, hy);
+        const hot = xfHover && xfHover.type === 'scale' && xfHover.hx === hx && xfHover.hy === hy;
+        overlayLayer.rect(hot ? 10 : 8, hot ? 10 : 8).center(q[0], q[1])
+          .fill(hot ? blue : '#fff').stroke({ color: blue, width: 1.5 });
+      });
+    }
+    // the origin point: a ring with a cross through it
+    const o = xforming ? drag.pivot0 : pivotPos(b);
+    const fromOrigin = xforming && drag.type === 'scale' ? drag.fromOrigin : true;
+    const hotO = (xfHover && xfHover.type === 'pivot') || (drag && drag.type === 'pivot');
+    if (fromOrigin) {
+      overlayLayer.line(o[0] - 10, o[1], o[0] + 10, o[1]).stroke({ color: blue, width: 1 });
+      overlayLayer.line(o[0], o[1] - 10, o[0], o[1] + 10).stroke({ color: blue, width: 1 });
+      overlayLayer.circle(hotO ? 12 : 10).center(o[0], o[1])
+        .fill({ color: '#fff', opacity: 0.6 }).stroke({ color: blue, width: 1.5 });
+    }
+  }
+
   function renderOverlay() {
     overlayLayer.clear();
 
@@ -897,6 +1083,7 @@ export function createDrafter(root, options = {}) {
 
     selectedShapes().forEach((s) => {
       overlayLayer.path(pathD(s.nodes, true)).fill('none').stroke({ color: '#000', width: 1, dasharray: '4 3' });
+      if (state.tool === 'transform') return;
       renderHandles(s.nodes, s.id);
       if (state.tool === 'move') return;
       s.nodes.forEach((n, i) => {
@@ -908,6 +1095,8 @@ export function createDrafter(root, options = {}) {
           .stroke({ color: picked ? '#0b3a8f' : '#000', width: 1 });
       });
     });
+
+    if (state.tool === 'transform' && !state.current) renderTransformBox();
 
     if (drag && drag.type === 'marquee' && drag.moved) {
       const r = rectOf(drag.startRaw, pointer.raw);
@@ -1004,15 +1193,26 @@ export function createDrafter(root, options = {}) {
     if (drag && drag.type === 'handle') return drag.alt
       ? 'Moving only this half of the curve.'
       : 'Shift snaps the angle to 45°. Hold Alt to move only this half of the curve.';
-    if (state.handleSel && !c) return 'Handle selected. Drag it to bend the edge, Delete makes the edge straight again.';
+    if (drag && drag.type === 'scale') return 'Shift keeps the proportions. Hold ⌘/Ctrl (or Alt) to resize from the origin point. Esc cancels.';
+    if (drag && drag.type === 'rotate') return 'Rotating around the origin point. Shift snaps to 15°. Esc cancels.';
+    if (drag && drag.type === 'pivot') return 'Drop the origin point. It snaps to the box corners, edge middles and center.';
+    if (state.handleSel.length === 1 && !state.nodeSel.length && !c) return 'Handle selected. Drag it to bend the edge, Shift-click more points or handles, Delete makes the edge straight again.';
+    if (state.handleSel.length && !c) {
+      const what = [state.nodeSel.length && plural(state.nodeSel.length, 'point'), plural(state.handleSel.length, 'handle')].filter(Boolean).join(' and ');
+      return what + ' selected. Drag to move them, arrows nudge, Shift-click adds or removes. Delete removes points and straightens the handles\' edges.';
+    }
     switch (state.tool) {
       case 'move':
         return state.selection.length
           ? 'Drag to move (Shift locks horizontal/vertical), arrows nudge. Shift-click adds or removes. ⌘C / ⌘X / ⌘V copy, cut, paste.'
           : 'Click a shape to select it, Shift-click for more, or drag on empty space to select an area.';
+      case 'transform':
+        return state.selection.length
+          ? 'Drag a square to resize, just outside the box to rotate, the ⊕ to move the origin (Alt-click places it, double-click recenters). Shift+H / Shift+V flips.'
+          : 'Click a shape to resize or rotate it, Shift-click for more, or drag on empty space to select an area.';
       case 'edit':
         if (state.nodeSel.length) return plural(state.nodeSel.length, 'point') +
-          ' selected. Drag to move (Shift locks), arrows nudge, Delete removes. Shift-click adds or removes. Curve / Straighten points adds or removes their edges\' curve handles.';
+          ' selected. Drag to move (Shift locks), arrows nudge, Delete removes. Shift-click adds or removes points and handles. Curve / Straighten points adds or removes their edges\' curve handles.';
         return state.selection.length
           ? 'Click a point, Shift-click or drag an area for more. Double-click a point: corner ↔ smooth; an edge: add a point. Alt-click an edge to curve it.'
           : 'Click a shape to edit it, or drag an area to select points.';
@@ -1032,6 +1232,7 @@ export function createDrafter(root, options = {}) {
       $('hint').classList.remove('flash');
       $('hint').textContent = toolHint();
     }
+    if (drag && drag.moved && drag.readout) { $('coords').textContent = drag.readout; return; }
     let pos = pointer && pointer.pos;
     if (drag && drag.moved && drag.target) pos = drag.target;
     else if (pointer && state.tool === 'draw') pos = drawPos(pointer);
@@ -1043,7 +1244,7 @@ export function createDrafter(root, options = {}) {
     $('btn-finish').disabled = !c || !canClose(c.nodes);
     $('btn-cancel').disabled = !c;
     $('btn-undo').disabled = !history.length;
-    $('btn-delete').disabled = !state.selection.length && !state.nodeSel.length && !state.handleSel;
+    $('btn-delete').disabled = !state.selection.length && !state.nodeSel.length && !state.handleSel.length;
     $('btn-copy').disabled = !state.selection.length;
     $('btn-paste').disabled = !clipboard || !!c;
     // in the edit tool with points selected, offer whichever of curve / straighten applies (both if mixed)
@@ -1059,7 +1260,17 @@ export function createDrafter(root, options = {}) {
       b.setAttribute('aria-pressed', b.dataset.tool === state.tool);
     });
     canvasEl.className = 'wd-canvas ' + (snapOn() ? 'grid ' : '') + 'tool-' + state.tool +
-      (hover ? ' on-handle' : '') + (drag && drag.moved && drag.type !== 'marquee' ? ' dragging' : '');
+      (hover ? ' on-handle' : '') + (drag && drag.moved && drag.type !== 'marquee' ? ' dragging' : '') + xformCursor();
+  }
+
+  // cursor class for the transform part being dragged or hovered
+  function xformCursor() {
+    const t = drag && ['scale', 'rotate', 'pivot'].includes(drag.type) ? drag : xfHover;
+    if (!t) return '';
+    if (t.type === 'pivot') return ' xf-move';
+    if (t.type === 'rotate') return ' xf-rotate-' + (t.hy < 0 ? 'n' : t.hy > 0 ? 's' : '') + (t.hx < 0 ? 'w' : t.hx > 0 ? 'e' : '');
+    if (t.hx && t.hy) return t.hx === t.hy ? ' xf-nwse' : ' xf-nesw';
+    return t.hx ? ' xf-ew' : ' xf-ns';
   }
 
   let lastShapesJson = JSON.stringify(state.shapes);
@@ -1129,7 +1340,7 @@ export function createDrafter(root, options = {}) {
   // start dragging the selected points of the shapes, from the node at `at`
   function startNodesDrag(p, at, historyDone) {
     const orig = {};
-    state.nodeSel.forEach((k) => { if (!orig[k.id]) orig[k.id] = clone(findShape(k.id).nodes); });
+    state.nodeSel.concat(state.handleSel).forEach((k) => { if (!orig[k.id]) orig[k.id] = clone(findShape(k.id).nodes); });
     drag = { type: 'nodes', startRaw: p.raw, moved: false, origin: at.slice(), target: at.slice(), orig, historyDone };
   }
 
@@ -1139,9 +1350,7 @@ export function createDrafter(root, options = {}) {
   function penEditDown(p, e) {
     const grab = grabAt(p.raw);
     if (grab && grab.kind === 'node') {
-      state.handleSel = null;
-      state.nodeSel = [{ id: grab.id, i: grab.i }];
-      startNodesDrag(p, findShape(grab.id).nodes[grab.i].p, false);
+      if (pickNode(grab.id, grab.i, e.shiftKey)) startNodesDrag(p, findShape(grab.id).nodes[grab.i].p, false);
       render();
       return true;
     }
@@ -1150,22 +1359,66 @@ export function createDrafter(root, options = {}) {
     const shape = findShape(edge.id);
     if (e.altKey) { curveSegment(shape, edge.i); return true; }
     insertNode(shape, edge.i, edge.t);
-    state.handleSel = null;
+    state.handleSel = [];
     // keep the mouse down to drag the new point straight away
     startNodesDrag(p, shape.nodes[edge.i + 1].p, true);
     return true;
   }
 
-  // any tool: press on a handle of a selected shape selects it and starts dragging it
+  // any tool: press on a handle of a selected shape selects it (Shift: adds
+  // or removes it) and starts dragging. A lone handle is dragged on its own,
+  // with angle snapping and mirroring; with other points or handles selected
+  // they all move together.
   function startHandleDrag(grab, p, e) {
     const n = findShape(grab.id).nodes[grab.i];
-    state.handleSel = { id: grab.id, i: grab.i, side: grab.side };
-    state.nodeSel = [];
+    if (!pickHandle(grab.id, grab.i, grab.side, e.shiftKey && !e.altKey)) { render(); return; }
+    if (state.handleSel.length > 1 || state.nodeSel.length) {
+      startNodesDrag(p, handlePos(n, grab.side), false);
+      render();
+      return;
+    }
     drag = {
       type: 'handle', id: grab.id, index: grab.i, side: grab.side, alt: e.altKey,
       startRaw: p.raw, moved: false, origin: handlePos(n, grab.side)
     };
     drag.target = drag.origin;
+    render();
+  }
+
+  // Transform tool: press on the origin, a resize square or a rotate zone, or
+  // Alt-click to place the origin. Returns true if it handled the press.
+  function transformDown(p, e) {
+    const b = selectionBox();
+    if (!b) return false;
+    const hit = xformAt(p.raw);
+    if (!hit) {
+      if (!e.altKey) return false;
+      pivot = pivotTarget(p, b);
+      render();
+      return true;
+    }
+    const orig = {};
+    selectedShapes().forEach((s) => { orig[s.id] = clone(s.nodes); });
+    const o = pivotPos(b);
+    drag = Object.assign({ startRaw: p.raw, moved: false, box: b, pivot0: o.slice(), pivotBefore: pivot && pivot.slice(), orig }, hit);
+    if (hit.type === 'pivot') drag.historyDone = true; // the origin isn't part of the drawing
+    if (hit.type === 'rotate') drag.a0 = Math.atan2(p.raw[1] - o[1], p.raw[0] - o[0]);
+    render();
+    return true;
+  }
+
+  // Esc during a drag: put everything back as it was when the drag started
+  function cancelDrag() {
+    const d = drag;
+    drag = null;
+    if (d.orig) {
+      Object.keys(d.orig).forEach((id) => {
+        const s = findShape(Number(id));
+        if (s) s.nodes = clone(d.orig[id]);
+      });
+      if (d.moved && !d.historyDone) history.pop();
+    }
+    if ('pivotBefore' in d) pivot = d.pivotBefore;
     render();
   }
 
@@ -1187,18 +1440,11 @@ export function createDrafter(root, options = {}) {
     if (grab.kind === 'handle') { startHandleDrag(grab, p, e); return true; }
 
     if (e.altKey) { removeNode(shape, grab.i); return true; }
-    if (e.shiftKey) {
-      // Shift-click toggles the point; a deselected point is not dragged
-      state.nodeSel = isNodeSel(grab.id, grab.i)
-        ? state.nodeSel.filter((k) => !(k.id === grab.id && k.i === grab.i))
-        : state.nodeSel.concat({ id: grab.id, i: grab.i });
-      render();
-      if (!isNodeSel(grab.id, grab.i)) return true;
-    } else if (!isNodeSel(grab.id, grab.i)) {
-      state.nodeSel = [{ id: grab.id, i: grab.i }];
-      render();
-    }
-    // drag every selected point by the same amount as the grabbed one
+    // Shift-click toggles the point; a deselected point is not dragged
+    const keep = pickNode(grab.id, grab.i, e.shiftKey);
+    render();
+    if (!keep) return true;
+    // drag every selected point and handle by the same amount as the grabbed one
     startNodesDrag(p, n.p, false);
     return true;
   }
@@ -1211,9 +1457,16 @@ export function createDrafter(root, options = {}) {
     root.focus({ preventScroll: true });
 
     // a handle of a selected shape can be grabbed with any tool
-    const handle = !state.current && handleAt(p.raw);
+    if (state.tool === 'transform' && !state.current && transformDown(p, e)) return;
+
+    const handle = !state.current && state.tool !== 'transform' && handleAt(p.raw);
     if (handle) { startHandleDrag(handle, p, e); return; }
-    if (state.handleSel) { state.handleSel = null; renderOverlay(); renderStatus(); renderButtons(); }
+    const g = grabAt(p.raw);
+    const onSelectedNode = g && g.kind === 'node' && isNodeSel(g.id, g.i);
+    if (state.handleSel.length && !e.shiftKey && !onSelectedNode) {
+      state.handleSel = [];
+      renderOverlay(); renderStatus(); renderButtons();
+    }
 
     if (state.tool === 'draw') { penDown(p, e); return; }
 
@@ -1221,7 +1474,11 @@ export function createDrafter(root, options = {}) {
       if (editDown(p, e)) return;
       const edge = edgeAt(p.raw);
       if (edge && e.altKey) { curveSegment(findShape(edge.id), edge.i); return; }
-      if (edge) return; // leave edge presses for double-click insert
+      // anywhere else, even on a shape or an edge, dragging selects points with
+      // a box. A click without dragging acts on release: on a shape it selects
+      // the shape, on an edge it changes nothing (double-click adds a point).
+      drag = { type: 'marquee', startRaw: p.raw, moved: false, additive: e.shiftKey, click: edge ? 'keep' : shapeIdAt(e) };
+      return;
     }
 
     const id = shapeIdAt(e);
@@ -1237,14 +1494,10 @@ export function createDrafter(root, options = {}) {
     } else if (!isSelected(id)) {
       setSelection([id], []);
     }
-    if (state.tool === 'edit') {
-      if (!e.shiftKey) { state.nodeSel = []; render(); }
-      return;
-    }
-    // move tool: drag every selected shape
+    // move and transform tools: drag every selected shape (a placed origin point comes along)
     const orig = {};
     selectedShapes().forEach((s) => { orig[s.id] = clone(s.nodes); });
-    drag = { type: 'shapes', startRaw: p.raw, moved: false, origin: p.pos, target: p.pos, orig };
+    drag = { type: 'shapes', startRaw: p.raw, moved: false, origin: p.pos, target: p.pos, orig, pivotBefore: pivot && pivot.slice() };
   });
 
   // ---------------------------------------------------------------- pointer: dragging
@@ -1292,6 +1545,23 @@ export function createDrafter(root, options = {}) {
       return;
     }
 
+    if (drag.type === 'pivot') {
+      pivot = pivotTarget(p, drag.box);
+      renderOverlay();
+      renderStatus();
+      return;
+    }
+
+    if (drag.type === 'scale' || drag.type === 'rotate') {
+      applyTransformDrag(p);
+      renderShapes();
+      renderOverlay();
+      renderDetails();
+      renderStatus();
+      renderButtons();
+      return;
+    }
+
     if (drag.type === 'handle') {
       const shape = findShape(drag.id);
       const n = shape.nodes[drag.index];
@@ -1311,10 +1581,24 @@ export function createDrafter(root, options = {}) {
           const s = findShape(Number(id));
           if (s) s.nodes = translateNodes(drag.orig[id], dx, dy);
         });
+        if (drag.pivotBefore) pivot = [drag.pivotBefore[0] + dx, drag.pivotBefore[1] + dy];
       } else {
         state.nodeSel.forEach((k) => {
           const s = findShape(k.id), o = drag.orig[k.id][k.i];
           s.nodes[k.i].p = [o.p[0] + dx, o.p[1] + dy];
+        });
+        // selected handles move by the same amount (unless their point already
+        // carried them); on a smooth point an unselected opposite handle mirrors
+        state.handleSel.forEach((h) => {
+          if (isNodeSel(h.id, h.i)) return;
+          const n = findShape(h.id).nodes[h.i], o = drag.orig[h.id][h.i];
+          const v = sub(add(add(o.p, o[h.side]), [dx, dy]), n.p).map(round);
+          n[h.side] = v;
+          const other = otherSide(h.side);
+          if (n.smooth && o[other] && len(v) > 0) {
+            if (isHandleSel(h.id, h.i, other)) n.smooth = false;
+            else n[other] = lockLength(o[other], v);
+          }
         });
       }
     }
@@ -1323,6 +1607,45 @@ export function createDrafter(root, options = {}) {
     renderDetails();
     renderStatus();
     renderButtons();
+  }
+
+  // resize or rotate the selection from where the drag started
+  function applyTransformDrag(p) {
+    const b = drag.box;
+    if (drag.type === 'rotate') {
+      const c = drag.pivot0;
+      let a = Math.atan2(p.raw[1] - c[1], p.raw[0] - c[0]) - drag.a0;
+      if (p.shift) a = Math.round(a / ROTATE_SNAP) * ROTATE_SNAP;
+      const cos = Math.cos(a), sin = Math.sin(a);
+      drag.map = applyLinear(drag.orig, [cos, -sin, sin, cos], c);
+      let deg = Math.round(a * 180 / Math.PI * 10) / 10;
+      deg = ((deg + 540) % 360) - 180;
+      drag.readout = 'rotate ' + deg + '°';
+      return;
+    }
+    const { hx, hy } = drag;
+    // Cmd/Ctrl (or Alt) resizes around the origin point, else around the opposite side
+    drag.fromOrigin = p.mod || p.alt;
+    const h0 = boxPoint(b, hx, hy);
+    const anchor = drag.fromOrigin ? drag.pivot0 : boxPoint(b, -hx, -hy);
+    const factor = (k) => {
+      const span = h0[k] - anchor[k];
+      return Math.abs(span) < 0.5 ? 1 : (p.pos[k] - anchor[k]) / span;
+    };
+    let sx = hx ? factor(0) : 1, sy = hy ? factor(1) : 1;
+    if (p.shift) {
+      // keep proportions: a corner follows the axis that grew most, an edge scales both
+      if (hx && hy) {
+        const k = Math.max(Math.abs(sx), Math.abs(sy));
+        sx = (sx < 0 ? -1 : 1) * k;
+        sy = (sy < 0 ? -1 : 1) * k;
+      } else if (hx) sy = Math.abs(sx);
+      else sx = Math.abs(sy);
+    }
+    drag.target = p.pos;
+    drag.map = applyLinear(drag.orig, [sx, 0, 0, sy], anchor);
+    const w = (b.x1 - b.x0) * Math.abs(sx), h = (b.y1 - b.y0) * Math.abs(sy);
+    drag.readout = `w ${round(w)}  h ${round(h)}  (${Math.round(sx * 100)}% × ${Math.round(sy * 100)}%)`;
   }
 
   function onWindowMove(e) {
@@ -1343,6 +1666,8 @@ export function createDrafter(root, options = {}) {
     }
     if (d.type === 'marquee') {
       if (d.moved) selectInRect(rectOf(d.startRaw, pointer.raw), d.additive);
+      else if (d.click === 'keep') render();
+      else if (d.click != null) clickShapeInEdit(d.click, d.additive);
       else if (!d.additive) setSelection([], []);
       else render();
       return;
@@ -1350,10 +1675,23 @@ export function createDrafter(root, options = {}) {
     render();
   }
 
-  // pressing or releasing Shift updates the lock without moving the mouse
-  function setShift(on) {
-    if (!pointer || pointer.shift === on) return;
-    pointer.shift = on;
+  // Edit tool, a click on a shape's fill: select it (Shift: add or remove it)
+  // and drop the point selection
+  function clickShapeInEdit(id, shift) {
+    if (shift) { toggleShape(id); return; }
+    state.nodeSel = [];
+    state.handleSel = [];
+    if (!isSelected(id)) setSelection([id], []);
+    else render();
+  }
+
+  // pressing or releasing Shift, Alt or Cmd/Ctrl updates the drag or the
+  // Shift lock without moving the mouse
+  function setModifiers(e) {
+    if (!pointer) return;
+    const shift = e.shiftKey, alt = e.altKey, mod = e.metaKey || e.ctrlKey;
+    if (pointer.shift === shift && pointer.alt === alt && pointer.mod === mod) return;
+    Object.assign(pointer, { shift, alt, mod });
     if (drag && drag.moved) {
       applyDrag(pointer);
     } else {
@@ -1361,8 +1699,9 @@ export function createDrafter(root, options = {}) {
       renderStatus();
     }
   }
-  root.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(false); });
-  const onWindowBlur = () => setShift(false);
+  const MODIFIER_KEYS = ['Shift', 'Alt', 'Meta', 'Control'];
+  root.addEventListener('keyup', (e) => { if (MODIFIER_KEYS.includes(e.key)) setModifiers(e); });
+  const onWindowBlur = () => setModifiers({ shiftKey: false, altKey: false, metaKey: false, ctrlKey: false });
 
   // ---------------------------------------------------------------- pointer: hovering
 
@@ -1371,7 +1710,9 @@ export function createDrafter(root, options = {}) {
     pointer = readPointer(e);
     hover = state.tool === 'edit' ? grabAt(pointer.raw) || nodeOnAnyShape(pointer.raw)
       : state.tool === 'draw' && !state.current ? grabAt(pointer.raw)
+      : state.tool === 'transform' ? null
       : handleAt(pointer.raw);
+    xfHover = xformAt(pointer.raw);
     renderOverlay();
     renderStatus();
     renderButtons();
@@ -1381,6 +1722,7 @@ export function createDrafter(root, options = {}) {
     if (drag) return;
     pointer = null;
     hover = null;
+    xfHover = null;
     renderOverlay();
     renderStatus();
     renderButtons();
@@ -1390,6 +1732,9 @@ export function createDrafter(root, options = {}) {
     e.preventDefault();
     if (state.tool === 'draw') {
       if (state.current && canClose(state.current.nodes)) finish();
+    } else if (state.tool === 'transform') {
+      const hit = xformAt(readPointer(e).raw);
+      if (hit && hit.type === 'pivot' && pivot) { pivot = null; render(); flash('Origin point back at the center.'); }
     } else if (state.tool === 'edit' && !e.altKey) { // Alt-clicks curve edges, they don't insert points
       const p = readPointer(e);
       const grab = grabAt(p.raw);
@@ -1406,16 +1751,13 @@ export function createDrafter(root, options = {}) {
 
   function deleteSelection() {
     if (state.current) removeLastNode();
-    else if (state.handleSel) {
-      const h = state.handleSel;
-      removeHandle(findShape(h.id), h.i, h.side);
-    }
-    else if (state.tool !== 'move' && state.nodeSel.length) deleteSelectedNodes();
+    else if (state.handleSel.length || (state.tool !== 'move' && state.nodeSel.length)) deleteSelectedNodes();
     else deleteShapes(state.selection.slice());
   }
 
   root.addEventListener('keydown', (e) => {
-    if (e.key === 'Shift') { setShift(true); return; }
+    if (MODIFIER_KEYS.includes(e.key)) { setModifiers(e); return; }
+    if (e.key === 'Escape' && drag && (drag.orig || drag.type === 'pivot')) { e.preventDefault(); cancelDrag(); return; }
     // only text fields keep their keys; sliders, color pickers and buttons don't block shortcuts
     const t = e.target;
     if (t.closest && t.closest('textarea, select, input:not([type=checkbox]):not([type=range]):not([type=color])')) {
@@ -1438,7 +1780,10 @@ export function createDrafter(root, options = {}) {
     if (e.altKey || drag) return;
 
     const tool = Object.keys(TOOLS).find((t) => TOOLS[t].key === key);
-    if (tool) {
+    if (e.shiftKey && (key === 'h' || key === 'v') && state.selection.length) {
+      e.preventDefault();
+      flipSelection(key === 'h');
+    } else if (tool) {
       setTool(tool);
     } else if (e.key === 'Enter') {
       e.preventDefault();
@@ -1484,7 +1829,7 @@ export function createDrafter(root, options = {}) {
     state.nextId = state.shapes.reduce((m, s) => Math.max(m, s.id), 0) + 1;
     state.selection = [];
     state.nodeSel = [];
-    state.handleSel = null;
+    state.handleSel = [];
     state.current = null;
     lastShapesJson = JSON.stringify(state.shapes);
   }

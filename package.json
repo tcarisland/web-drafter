@@ -1,6 +1,6 @@
 {
   "name": "@tcarisland/web-drafter",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A small in-browser shape editor with straight edges, bezier curves, multi-select and copy/paste. Plain JS core plus a React component.",
   "license": "MIT",
   "author": "Thor Arisland",
