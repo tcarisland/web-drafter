@@ -83,6 +83,8 @@ const TEMPLATE = `
     <button type="button" class="wd-btn-delete" title="Delete the selection (Delete)">Delete</button>
     <button type="button" class="wd-btn-copy" title="Copy the selected shapes (Cmd/Ctrl+C)">Copy</button>
     <button type="button" class="wd-btn-paste" title="Paste (Cmd/Ctrl+V)">Paste</button>
+    <button type="button" class="wd-btn-curve" title="Give the straight edges at the selected points curve handles (Edit tool)">Curve points</button>
+    <button type="button" class="wd-btn-straighten" title="Remove the curve handles from the edges at the selected points (Edit tool)" hidden>Straighten points</button>
     <span class="wd-sep"></span>
     <label class="wd-check"><input type="checkbox" class="wd-snap" checked> Snap to grid</label>
     <span class="wd-spacer"></span>
@@ -167,6 +169,7 @@ export function createDrafter(root, options = {}) {
     current: null,     // shape being drawn: { nodes, style }
     selection: [],     // ids of selected shapes
     nodeSel: [],       // selected nodes in the edit tool: { id, i }
+    handleSel: null,   // selected bezier handle: { id, i, side }, or null
     nextId: 1,
     style: { fill: '#ffcc00', fillOpacity: 0.5, stroke: '#cc00cc', strokeOpacity: 1, strokeWidth: 2 }
   };
@@ -286,13 +289,21 @@ export function createDrafter(root, options = {}) {
   const snap = (v) => (snapOn() ? Math.round(v / GRID) * GRID : Math.round(v));
   const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
-  // drop selected nodes whose shape is gone or no longer selected
+  // drop selected nodes and handles whose shape is gone or no longer selected
   function pruneNodeSel() {
     state.nodeSel = state.nodeSel.filter((k) => {
       const s = findShape(k.id);
       return s && isSelected(k.id) && k.i < s.nodes.length;
     });
+    const h = state.handleSel;
+    if (h) {
+      const s = findShape(h.id);
+      if (!s || !isSelected(h.id) || !s.nodes[h.i] || !s.nodes[h.i][h.side]) state.handleSel = null;
+    }
   }
+
+  const isHandleSel = (id, i, side) =>
+    !!state.handleSel && state.handleSel.id === id && state.handleSel.i === i && state.handleSel.side === side;
 
   function readPointer(e) {
     const r = canvasEl.getBoundingClientRect();
@@ -341,6 +352,12 @@ export function createDrafter(root, options = {}) {
       if (d < bestD) { best = { kind: 'node', id: s.id, i }; bestD = d; }
     }));
     return best;
+  }
+
+  // the handle of a selected shape under raw (any tool), or null
+  function handleAt(raw) {
+    const g = grabAt(raw);
+    return g && g.kind === 'handle' ? g : null;
   }
 
   // nearest node of any shape, front-most first: { kind: 'node', id, i }, or null
@@ -393,7 +410,6 @@ export function createDrafter(root, options = {}) {
       if (canClose(state.current.nodes)) finish();
       else cancel();
     }
-    if (tool === 'draw') state.selection = [];
     state.nodeSel = [];
     state.tool = tool;
     hover = null;
@@ -422,12 +438,15 @@ export function createDrafter(root, options = {}) {
     render();
   }
 
-  // Esc: cancel the shape being drawn, else drop the point selection, else the shape selection
+  // Esc: cancel the shape being drawn, else drop the handle or point selection, else the shape selection
   function cancel() {
     if (state.current) {
       pushHistory();
       state.current = null;
       syncStyleControls();
+      render();
+    } else if (state.handleSel) {
+      state.handleSel = null;
       render();
     } else if (state.nodeSel.length) {
       state.nodeSel = [];
@@ -440,10 +459,7 @@ export function createDrafter(root, options = {}) {
   // ---------------------------------------------------------------- actions: selection
 
   function setSelection(ids, nodeSel) {
-    if (ids.length && state.tool === 'draw') {
-      if (state.current) return; // don't interrupt a shape in progress
-      state.tool = 'move';       // selecting switches to a tool that can act on it
-    }
+    if (ids.length && state.current) return; // don't interrupt a shape in progress
     state.selection = ids;
     if (nodeSel) state.nodeSel = nodeSel;
     pruneNodeSel();
@@ -566,12 +582,110 @@ export function createDrafter(root, options = {}) {
     flash('Deleted ' + plural(count, 'point') + (removed ? ' and ' + plural(removed, 'shape') + ' left too small' : '') + '. Undo with ⌘/Ctrl+Z.');
   }
 
+  // remove a handle and its partner at the other end of the same edge,
+  // so the edge becomes a straight line
   function removeHandle(shape, i, side) {
+    const nodes = shape.nodes, N = nodes.length;
+    const j = side === 'out' ? (i + 1) % N : (i - 1 + N) % N;
+    const otherSide = side === 'out' ? 'in' : 'out';
+    const after = clone(nodes);
+    after[i][side] = null;
+    after[j][otherSide] = null;
+    if (!canClose(after)) { flash('A shape needs at least 3 points, or 2 with a curve.'); return; }
     pushHistory();
-    shape.nodes[i][side] = null;
-    shape.nodes[i].smooth = false;
+    [[i, side], [j, otherSide]].forEach(([k, sd]) => {
+      nodes[k][sd] = null;
+      nodes[k].smooth = false;
+    });
+    state.handleSel = null;
     hover = null;
     render();
+  }
+
+  // the edges touching the selected points, each once: { id, i (segment start) }
+  function edgesAtSelectedNodes() {
+    const edges = [];
+    state.nodeSel.forEach((k) => {
+      const s = findShape(k.id);
+      if (!s) return;
+      const N = s.nodes.length;
+      [(k.i - 1 + N) % N, k.i].forEach((start) => {
+        if (!edges.some((x) => x.id === k.id && x.i === start)) edges.push({ id: k.id, i: start });
+      });
+    });
+    return edges;
+  }
+
+  const edgeEnds = (x) => {
+    const nodes = findShape(x.id).nodes;
+    return [nodes[x.i], nodes[(x.i + 1) % nodes.length]];
+  };
+  const isStraight = (x) => { const [a, b] = edgeEnds(x); return !a.out && !b.in; };
+
+  // Edit tool: give every straight edge that touches a selected point curve
+  // handles a third of the way along it. The outline doesn't change until a
+  // handle is dragged.
+  function curveSelectedNodes() {
+    const straight = edgesAtSelectedNodes().filter(isStraight);
+    if (!straight.length) { flash('The selected points have no straight edges to curve.'); return; }
+    pushHistory();
+    straight.forEach((x) => {
+      const [a, b] = edgeEnds(x);
+      const third = sub(b.p, a.p).map((v) => round(v / 3));
+      a.out = third;
+      b.in = neg(third);
+    });
+    state.handleSel = null;
+    hover = null;
+    render();
+    flash('Added curve handles to ' + plural(straight.length, 'edge') + '. Drag them to bend.');
+  }
+
+  // Edit tool, the inverse: remove the handles from every curved edge that
+  // touches a selected point, so those edges become straight lines
+  function straightenSelectedNodes() {
+    const curved = edgesAtSelectedNodes().filter((x) => !isStraight(x));
+    if (!curved.length) { flash('The selected points have no curved edges to straighten.'); return; }
+    // a shape that would be left too small to close keeps its curves
+    const after = {};
+    curved.forEach((x) => {
+      if (!after[x.id]) after[x.id] = clone(findShape(x.id).nodes);
+      const nodes = after[x.id];
+      nodes[x.i].out = null;
+      nodes[(x.i + 1) % nodes.length].in = null;
+    });
+    if (Object.keys(after).some((id) => !canClose(after[id]))) {
+      flash('A shape needs at least 3 points, or 2 with a curve.');
+      return;
+    }
+    pushHistory();
+    curved.forEach((x) => {
+      const [a, b] = edgeEnds(x);
+      a.out = null;
+      b.in = null;
+      a.smooth = b.smooth = false;
+    });
+    state.handleSel = null;
+    hover = null;
+    render();
+    flash('Straightened ' + plural(curved.length, 'edge') + '.');
+  }
+
+  // Alt-click on an edge in the draw tool: give the edge's ends bezier handles
+  // (a third of the way along it), so it can be bent by dragging them
+  function curveSegment(shape, i) {
+    const nodes = shape.nodes;
+    const a = nodes[i], b = nodes[(i + 1) % nodes.length];
+    if (a.out && b.in) { flash('That edge is already a curve. Drag its handles to bend it.'); return; }
+    pushHistory();
+    const third = sub(b.p, a.p).map((v) => round(v / 3));
+    if (!a.out) a.out = third;
+    if (!b.in) b.in = neg(third);
+    state.nodeSel = [];
+    state.handleSel = null;
+    hover = null;
+    render();
+    flash('Drag the new handles to bend the edge.');
   }
 
   // split the segment starting at node i at t, without changing the outline
@@ -657,6 +771,7 @@ export function createDrafter(root, options = {}) {
     if (!history.length || drag) return;
     const snap = JSON.parse(history.pop());
     Object.assign(state, snap);
+    state.handleSel = null;
     hover = null;
     clearTimeout(flashTimer);
     flashTimer = null;
@@ -760,8 +875,9 @@ export function createDrafter(root, options = {}) {
         overlayLayer.line(n.p[0], n.p[1], h[0], h[1]).stroke({ color: '#2d6cdf', width: 1 });
         const hot = isHovered(id, i, 'handle', side) ||
           (drag && drag.type === 'handle' && drag.id === id && drag.index === i && drag.side === side);
-        overlayLayer.circle(hot ? 10 : 8).center(h[0], h[1])
-          .fill(hot ? '#2d6cdf' : '#fff').stroke({ color: '#2d6cdf', width: 1.5 });
+        const picked = id !== null && isHandleSel(id, i, side);
+        overlayLayer.circle(hot || picked ? 10 : 8).center(h[0], h[1])
+          .fill(hot || picked ? '#2d6cdf' : '#fff').stroke({ color: picked ? '#0b3a8f' : '#2d6cdf', width: 1.5 });
       });
     });
   }
@@ -781,8 +897,8 @@ export function createDrafter(root, options = {}) {
 
     selectedShapes().forEach((s) => {
       overlayLayer.path(pathD(s.nodes, true)).fill('none').stroke({ color: '#000', width: 1, dasharray: '4 3' });
-      if (state.tool !== 'edit') return;
       renderHandles(s.nodes, s.id);
+      if (state.tool === 'move') return;
       s.nodes.forEach((n, i) => {
         const picked = isNodeSel(s.id, i);
         const size = isHovered(s.id, i, 'node') ? 12 : 9;
@@ -818,7 +934,12 @@ export function createDrafter(root, options = {}) {
           overlayLayer.circle(6).center(n.p[0], n.p[1]).fill('#fff').stroke({ color: '#000', width: 1 });
         }
       });
-    } else if (pointer && state.tool === 'draw') {
+    } else if (pointer && state.tool === 'draw' && !drag && !hover && drawEdgeAt(pointer.raw)) {
+      // where a click would add a point to the selected shape
+      const e = drawEdgeAt(pointer.raw), s = findShape(e.id);
+      const at = bezierAt(segment(s.nodes[e.i], s.nodes[(e.i + 1) % s.nodes.length]), e.t);
+      overlayLayer.circle(9).center(at[0], at[1]).fill('#2ecc71').stroke({ color: '#000', width: 1 });
+    } else if (pointer && state.tool === 'draw' && !hover) {
       overlayLayer.rect(6, 6).center(pointer.pos[0], pointer.pos[1]).rotate(45)
         .fill({ color: '#fff', opacity: 0.5 }).stroke({ color: '#000', width: 1 });
     }
@@ -880,24 +1001,26 @@ export function createDrafter(root, options = {}) {
   function toolHint() {
     const c = state.current;
     if (drag && drag.type === 'marquee') return 'Release to select. Hold Shift when you start to add to the selection.';
+    if (drag && drag.type === 'handle') return drag.alt
+      ? 'Moving only this half of the curve.'
+      : 'Shift snaps the angle to 45°. Hold Alt to move only this half of the curve.';
+    if (state.handleSel && !c) return 'Handle selected. Drag it to bend the edge, Delete makes the edge straight again.';
     switch (state.tool) {
       case 'move':
         return state.selection.length
           ? 'Drag to move (Shift locks horizontal/vertical), arrows nudge. Shift-click adds or removes. ⌘C / ⌘X / ⌘V copy, cut, paste.'
           : 'Click a shape to select it, Shift-click for more, or drag on empty space to select an area.';
       case 'edit':
-        if (drag && drag.type === 'handle') return drag.alt
-          ? 'Moving only this half of the curve.'
-          : 'Shift snaps the angle to 45°. Hold Alt to move only this half of the curve.';
         if (state.nodeSel.length) return plural(state.nodeSel.length, 'point') +
-          ' selected. Drag to move (Shift locks), arrows nudge, Delete removes. Shift-click adds or removes.';
+          ' selected. Drag to move (Shift locks), arrows nudge, Delete removes. Shift-click adds or removes. Curve / Straighten points adds or removes their edges\' curve handles.';
         return state.selection.length
-          ? 'Click a point, Shift-click or drag an area for more. Double-click a point: corner ↔ smooth; an edge: add a point.'
+          ? 'Click a point, Shift-click or drag an area for more. Double-click a point: corner ↔ smooth; an edge: add a point. Alt-click an edge to curve it.'
           : 'Click a shape to edit it, or drag an area to select points.';
       default:
         if (drag && drag.type === 'pen') return drag.alt
           ? 'Moving only the outgoing half of the curve.'
           : 'Drag to shape the curve. Shift snaps the angle to 45°. Hold Alt to move only the outgoing half.';
+        if (!c && state.selection.length) return 'Click an edge of the selected shape to add a point, Alt-click it to make it a curve. Drag handles to bend. Click elsewhere to start a new shape.';
         if (!c) return 'Click to place a corner, or click and drag to place a curve.';
         if (!canClose(c.nodes)) return `Click for a corner, drag for a curve (${c.nodes.length} so far). Shift locks horizontal/vertical. Backspace removes the last point, Esc cancels.`;
         return 'Click the first point, press Enter or double-click to finish. Click and drag for curves, Shift locks horizontal/vertical.';
@@ -920,9 +1043,15 @@ export function createDrafter(root, options = {}) {
     $('btn-finish').disabled = !c || !canClose(c.nodes);
     $('btn-cancel').disabled = !c;
     $('btn-undo').disabled = !history.length;
-    $('btn-delete').disabled = !state.selection.length && !state.nodeSel.length;
+    $('btn-delete').disabled = !state.selection.length && !state.nodeSel.length && !state.handleSel;
     $('btn-copy').disabled = !state.selection.length;
     $('btn-paste').disabled = !clipboard || !!c;
+    // in the edit tool with points selected, offer whichever of curve / straighten applies (both if mixed)
+    const edges = state.tool === 'edit' ? edgesAtSelectedNodes() : [];
+    const anyStraight = edges.some(isStraight), anyCurved = edges.some((x) => !isStraight(x));
+    $('btn-curve').hidden = edges.length > 0 && !anyStraight;
+    $('btn-curve').disabled = !anyStraight;
+    $('btn-straighten').hidden = !anyCurved;
     $('btn-clear').disabled = !state.shapes.length && !c;
     $('btn-export').disabled = !state.shapes.length;
     root.querySelectorAll('[data-tool]').forEach((b) => {
@@ -959,9 +1088,12 @@ export function createDrafter(root, options = {}) {
     const c = state.current;
     const base = { type: 'pen', startRaw: p.raw, moved: false, alt: e.altKey };
 
+    if (!c && state.selection.length && penEditDown(p, e)) return;
+
     if (!c) {
       pushHistory();
       state.selection = [];
+      state.nodeSel = [];
       state.current = { nodes: [newNode(p.pos)], style: copyStyle(state.style) };
       drag = Object.assign(base, { index: 0, origin: p.pos, target: p.pos, historyDone: true });
       syncStyleControls();
@@ -987,6 +1119,56 @@ export function createDrafter(root, options = {}) {
     render();
   }
 
+  // the edge of a selected shape near raw, ignoring the parts right next to its
+  // points (a press there grabs the point instead)
+  function drawEdgeAt(raw) {
+    if (state.current || !state.selection.length || grabAt(raw)) return null;
+    return edgeAt(raw);
+  }
+
+  // start dragging the selected points of the shapes, from the node at `at`
+  function startNodesDrag(p, at, historyDone) {
+    const orig = {};
+    state.nodeSel.forEach((k) => { if (!orig[k.id]) orig[k.id] = clone(findShape(k.id).nodes); });
+    drag = { type: 'nodes', startRaw: p.raw, moved: false, origin: at.slice(), target: at.slice(), orig, historyDone };
+  }
+
+  // Draw tool with a shape selected: a press on one of its points drags it,
+  // on an edge adds a point there (Alt: makes the edge a curve instead).
+  // Returns true if it handled the press.
+  function penEditDown(p, e) {
+    const grab = grabAt(p.raw);
+    if (grab && grab.kind === 'node') {
+      state.handleSel = null;
+      state.nodeSel = [{ id: grab.id, i: grab.i }];
+      startNodesDrag(p, findShape(grab.id).nodes[grab.i].p, false);
+      render();
+      return true;
+    }
+    const edge = drawEdgeAt(p.raw);
+    if (!edge) return false;
+    const shape = findShape(edge.id);
+    if (e.altKey) { curveSegment(shape, edge.i); return true; }
+    insertNode(shape, edge.i, edge.t);
+    state.handleSel = null;
+    // keep the mouse down to drag the new point straight away
+    startNodesDrag(p, shape.nodes[edge.i + 1].p, true);
+    return true;
+  }
+
+  // any tool: press on a handle of a selected shape selects it and starts dragging it
+  function startHandleDrag(grab, p, e) {
+    const n = findShape(grab.id).nodes[grab.i];
+    state.handleSel = { id: grab.id, i: grab.i, side: grab.side };
+    state.nodeSel = [];
+    drag = {
+      type: 'handle', id: grab.id, index: grab.i, side: grab.side, alt: e.altKey,
+      startRaw: p.raw, moved: false, origin: handlePos(n, grab.side)
+    };
+    drag.target = drag.origin;
+    render();
+  }
+
   // Edit tool: press on a point or handle. Returns true if it handled the press.
   function editDown(p, e) {
     let grab = grabAt(p.raw);
@@ -1002,14 +1184,7 @@ export function createDrafter(root, options = {}) {
     const shape = findShape(grab.id);
     const n = shape.nodes[grab.i];
 
-    if (grab.kind === 'handle') {
-      drag = {
-        type: 'handle', id: grab.id, index: grab.i, side: grab.side, alt: e.altKey,
-        startRaw: p.raw, moved: false, origin: handlePos(n, grab.side)
-      };
-      drag.target = drag.origin;
-      return true;
-    }
+    if (grab.kind === 'handle') { startHandleDrag(grab, p, e); return true; }
 
     if (e.altKey) { removeNode(shape, grab.i); return true; }
     if (e.shiftKey) {
@@ -1024,9 +1199,7 @@ export function createDrafter(root, options = {}) {
       render();
     }
     // drag every selected point by the same amount as the grabbed one
-    const orig = {};
-    state.nodeSel.forEach((k) => { if (!orig[k.id]) orig[k.id] = clone(findShape(k.id).nodes); });
-    drag = { type: 'nodes', startRaw: p.raw, moved: false, origin: n.p.slice(), target: n.p.slice(), orig };
+    startNodesDrag(p, n.p, false);
     return true;
   }
 
@@ -1037,11 +1210,18 @@ export function createDrafter(root, options = {}) {
     e.preventDefault(); // also stops focus moving, so move it to the drafter by hand
     root.focus({ preventScroll: true });
 
+    // a handle of a selected shape can be grabbed with any tool
+    const handle = !state.current && handleAt(p.raw);
+    if (handle) { startHandleDrag(handle, p, e); return; }
+    if (state.handleSel) { state.handleSel = null; renderOverlay(); renderStatus(); renderButtons(); }
+
     if (state.tool === 'draw') { penDown(p, e); return; }
 
     if (state.tool === 'edit') {
       if (editDown(p, e)) return;
-      if (edgeAt(p.raw)) return; // leave edge presses for double-click insert
+      const edge = edgeAt(p.raw);
+      if (edge && e.altKey) { curveSegment(findShape(edge.id), edge.i); return; }
+      if (edge) return; // leave edge presses for double-click insert
     }
 
     const id = shapeIdAt(e);
@@ -1189,7 +1369,9 @@ export function createDrafter(root, options = {}) {
   canvasEl.addEventListener('mousemove', (e) => {
     if (drag) return; // the window handler takes care of it
     pointer = readPointer(e);
-    hover = state.tool === 'edit' ? grabAt(pointer.raw) || nodeOnAnyShape(pointer.raw) : null;
+    hover = state.tool === 'edit' ? grabAt(pointer.raw) || nodeOnAnyShape(pointer.raw)
+      : state.tool === 'draw' && !state.current ? grabAt(pointer.raw)
+      : handleAt(pointer.raw);
     renderOverlay();
     renderStatus();
     renderButtons();
@@ -1208,7 +1390,7 @@ export function createDrafter(root, options = {}) {
     e.preventDefault();
     if (state.tool === 'draw') {
       if (state.current && canClose(state.current.nodes)) finish();
-    } else if (state.tool === 'edit') {
+    } else if (state.tool === 'edit' && !e.altKey) { // Alt-clicks curve edges, they don't insert points
       const p = readPointer(e);
       const grab = grabAt(p.raw);
       if (grab && grab.kind === 'node') { toggleSmooth(findShape(grab.id), grab.i); return; }
@@ -1224,7 +1406,11 @@ export function createDrafter(root, options = {}) {
 
   function deleteSelection() {
     if (state.current) removeLastNode();
-    else if (state.tool === 'edit' && state.nodeSel.length) deleteSelectedNodes();
+    else if (state.handleSel) {
+      const h = state.handleSel;
+      removeHandle(findShape(h.id), h.i, h.side);
+    }
+    else if (state.tool !== 'move' && state.nodeSel.length) deleteSelectedNodes();
     else deleteShapes(state.selection.slice());
   }
 
@@ -1280,6 +1466,8 @@ export function createDrafter(root, options = {}) {
   $('btn-delete').addEventListener('click', deleteSelection);
   $('btn-copy').addEventListener('click', () => copySelection(false));
   $('btn-paste').addEventListener('click', paste);
+  $('btn-curve').addEventListener('click', curveSelectedNodes);
+  $('btn-straighten').addEventListener('click', straightenSelectedNodes);
   $('btn-clear').addEventListener('click', clearAll);
   $('btn-export').addEventListener('click', exportSvg);
   $('snap').addEventListener('change', renderButtons);
@@ -1296,6 +1484,7 @@ export function createDrafter(root, options = {}) {
     state.nextId = state.shapes.reduce((m, s) => Math.max(m, s.id), 0) + 1;
     state.selection = [];
     state.nodeSel = [];
+    state.handleSel = null;
     state.current = null;
     lastShapesJson = JSON.stringify(state.shapes);
   }

@@ -72,12 +72,16 @@ Pick a tool from the toolbar or with its key:
   - **Shift** while clicking locks the next point horizontally or vertically to the previous one. **Shift** while dragging snaps the curve's angle to 45° steps.
   - Hold **Alt** at any time while dragging to move only the outgoing half of the curve: the incoming half stays where it is. Holding Alt from the start gives a point with only an outgoing handle. Pressing on the last point again and dragging pulls out just its outgoing handle.
   - **Backspace** removes the last point, **Esc** cancels.
+  - With a shape selected (and no shape in progress), Draw edits it: click one of its edges to add a point there (keep the mouse down to drag it straight away), or **Alt**-click an edge to give it curve handles. Drag a point to move it. Clicking anywhere else starts a new shape.
 - **Move (V):** click a shape to select it. **Shift**-click adds or removes shapes, and dragging on empty space selects every shape the box touches (**Shift** + drag adds to the selection). Drag a selected shape to move the whole selection (hold **Shift** to lock the drag horizontally or vertically). The arrow keys nudge the selection (Shift for 10 px).
 - **Edit (A):** click a shape to show its points (squares are corners, circles are smooth) and curve handles.
   - Click a point to select it, **Shift**-click to add or remove points, or drag a box on empty space to select every point inside it, across several shapes (**Shift** + drag adds). Selected points are blue.
   - Drag any selected point to move them all (**Shift** locks horizontally or vertically). The arrow keys nudge them, **Delete** removes them; a shape left with too few points to close is removed. Drag a handle to reshape the curve: on a smooth point the opposite handle mirrors it. Hold **Alt** at any time during the drag to break the mirror and move only that half. **Shift** snaps its angle to 45°.
   - Double-click a point to switch it between corner and smooth. Double-click an edge to add a point without changing the shape.
-  - **Alt**-click a point or a handle to remove it.
+  - **Curve points** in the toolbar gives every straight edge touching the selected points curve handles, ready to drag. Edges that are already curved are left alone. When the selected points have curved edges, **Straighten points** appears beside it and does the opposite: it removes those edges' handles so they become straight lines. With a mix of straight and curved edges, both buttons show.
+  - **Alt**-click a point to remove it. **Alt**-click an edge to give it curve handles, as in Draw.
+
+In every tool, a selected shape shows its curve handles. Click a handle to select it and drag it to bend the edge; **Delete** (or **Alt**-clicking the handle) removes it together with its partner at the other end of the edge, so the edge becomes a straight line again. Switching tools keeps the selection.
 
 Switching tools mid-shape finishes it if it can be closed (3 or more points, or 2 with a curve), and discards it otherwise.
 

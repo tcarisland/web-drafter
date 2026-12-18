@@ -50,6 +50,7 @@
 }
 
 .web-drafter .wd-toolbar button:hover:not(:disabled) { background: #555; }
+.web-drafter .wd-toolbar button[hidden] { display: none; }
 .web-drafter .wd-toolbar button:disabled { opacity: 0.4; cursor: default; }
 
 .web-drafter .wd-toolbar button.wd-primary {
