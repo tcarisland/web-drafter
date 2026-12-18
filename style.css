@@ -259,3 +259,8 @@ main {
   width: 100%;
   min-width: 0;
 }
+
+#details-points li.picked {
+  color: #7fb0ff;
+  font-weight: bold;
+}

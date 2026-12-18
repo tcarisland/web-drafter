@@ -10,15 +10,17 @@
   <header class="toolbar">
     <span class="brand">Web Drafter</span>
     <div class="tools" role="group" aria-label="Tools">
-      <button data-tool="move" title="Move polygons (V)">Move <kbd>V</kbd></button>
-      <button data-tool="draw" title="Draw polygons (P)">Draw <kbd>P</kbd></button>
-      <button data-tool="edit" title="Edit vertices (A)">Edit <kbd>A</kbd></button>
+      <button data-tool="move" title="Move shapes (V)">Move <kbd>V</kbd></button>
+      <button data-tool="draw" title="Draw shapes (P)">Draw <kbd>P</kbd></button>
+      <button data-tool="edit" title="Edit points and curves (A)">Edit <kbd>A</kbd></button>
     </div>
     <span class="sep"></span>
-    <button id="btn-finish" title="Finish the polygon (Enter or double-click)">Finish</button>
-    <button id="btn-cancel" title="Cancel the polygon (Esc)">Cancel</button>
-    <button id="btn-undo" title="Undo (Cmd/Ctrl+Z)">Undo <kbd>⌘Z</kbd></button>
-    <button id="btn-delete" title="Delete the selected polygon (Delete)">Delete <kbd>Del</kbd></button>
+    <button id="btn-finish" title="Finish the shape (Enter or double-click)">Finish</button>
+    <button id="btn-cancel" title="Cancel the shape (Esc)">Cancel</button>
+    <button id="btn-undo" title="Undo (Cmd/Ctrl+Z)">Undo</button>
+    <button id="btn-delete" title="Delete the selection (Delete)">Delete</button>
+    <button id="btn-copy" title="Copy the selected shapes (Cmd/Ctrl+C)">Copy</button>
+    <button id="btn-paste" title="Paste (Cmd/Ctrl+V)">Paste</button>
     <span class="sep"></span>
     <label class="check"><input type="checkbox" id="snap" checked> Snap to grid</label>
     <span class="spacer"></span>
@@ -41,7 +43,7 @@
       </section>
 
       <section class="grow">
-        <h2>Polygons</h2>
+        <h2>Shapes</h2>
         <p class="muted" id="empty">None yet. Click on the canvas to start one.</p>
         <ul id="polylist"></ul>
       </section>
