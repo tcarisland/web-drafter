@@ -1,166 +1,261 @@
-html {
+* { box-sizing: border-box; }
 
+html, body {
+  height: 100%;
+  margin: 0;
 }
-
-
-.polyremovebutton {
-    float: left;
-    margin-left: 1rem;
-    background-color: black;
-    color: #F00;
-    border-style: none;
-    cursor: pointer;
-    padding: 1px 3px 1px 3px;
-}
-
-.polyremovebutton:hover {
-    background-color: #AAA;
-    border-style: solid;
-    border-width: 1px;
-    border-color: #FFF;
-}
-
-.polyremovebutton:active {
-    background-color: #FFF;
-    color: black;
-    outline-color: #F00;
-}
-
 
 body {
-    font-family: "Courier New", Courier, "Lucida Sans Typewriter", "Lucida Typewriter", monospace;
-    background-color: #555;
-    color: #FFF;
-    font-size: 12px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  font-family: "Courier New", Courier, "Lucida Sans Typewriter", monospace;
+  font-size: 14px;
+  background: #3a3a3a;
+  color: #eee;
 }
 
-h1,h2,h3,h4,h5,h6,p {
- line-height: 1.45;
-}
-h1 { font-size: 4em; }
-h2 { font-size: 3em; }
+button, input { font: inherit; }
 
-.polyentry {
-    float: left;
-    cursor: pointer;
-    padding-left: 1rem;
-    padding-right: 1rem;
-    padding-top: 1px;
-    padding-bottom: 1px;
-}
+/* ---------- toolbar */
 
-.polyentry:hover {
-    background-color: rgba(255, 255, 255, 0.5) !important;
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #222;
+  border-bottom: 1px solid #000;
 }
 
-.box {
-    float: left;
-    margin-left: 1rem;
-    padding: 1px 1px 1px 1px;
-    background-color: rgba(0,0,0, 0.5);
-    border-style: solid;
-    border-width: 1px;
-    border-color: rgba(255, 255, 255, 0.5);
+.toolbar > *, .toolbar button { white-space: nowrap; }
+
+.brand {
+  font-weight: bold;
+  margin-right: 12px;
 }
 
-.wrapper {
-    position: absolute;
-    top: 1%;
-    bottom: 1%;
-    right: 1%;
-    left: 1%;
+.toolbar button {
+  padding: 5px 8px;
+  background: #444;
+  color: #eee;
+  border: 1px solid #666;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
-.colorpicker {
-    margin-left: 1rem;
-    margin-top: 1rem;
-    width: 30px;
-    height: 30px;
-    border-radius: 15px;
-    background-color: #555;
-    border-style: solid;
-    border-color: rgb(255, 255, 255, 0.5);
-    border-width: 1px;
-    cursor: pointer;
+.toolbar button:hover:not(:disabled) { background: #555; }
+.toolbar button:disabled { opacity: 0.4; cursor: default; }
+
+.toolbar button.primary {
+  background: #2d6cdf;
+  border-color: #4a86f0;
+}
+.toolbar button.primary:hover:not(:disabled) { background: #3a7af0; }
+
+.tools {
+  display: flex;
+  border: 1px solid #666;
+  border-radius: 5px;
+  overflow: hidden;
 }
 
-.colorpickerdialog {
-    font-size: 0.5em;
-    position: relative;
-    padding: 2rem 2rem 2rem 2rem;
-    margin: auto;
-    top: 10%;
-    height: 60%;
-    width: 60%;
-    background-color: rgba(0, 0, 0, 0.3);
-    border-color: rgba(255, 255, 255, 0.5);
-    border-style: solid;
-    border-width: 1px;
-    overflow-y: scroll;
+.toolbar .tools button {
+  border: none;
+  border-radius: 0;
+  border-right: 1px solid #666;
+}
+.toolbar .tools button:last-child { border-right: none; }
+
+.toolbar .tools button.active {
+  background: #eee;
+  color: #000;
+}
+.toolbar .tools button.active kbd { color: #444; border-color: #999; }
+
+kbd {
+  margin-left: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: #bbb;
+  border: 1px solid #666;
+  border-radius: 3px;
 }
 
-#overlay {
-    position: absolute; /* Sit on top of the page content */
-    display: none; /* Hidden by default */
-    width: 100%; /* Full width (cover the whole page) */
-    height: 100%; /* Full height (cover the whole page) */
-    top: 0; 
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: rgba(0,0,0,0.6); /* Black background with opacity */
-    z-index: 2; /* Specify a stack order in case you're using a different order for other elements */
+.sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 6px;
+  background: #555;
 }
 
-#overlayexitbutton {
-    position: fixed;
-    width: 40px;
-    height: 40px;
-    top: 1rem;
-    right: 1rem;
-    cursor: pointer;
-    z-index: 2;
+.spacer { flex: 1; }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
 }
 
-.lbox {
-    background-color: rgba(0, 0, 0, 0.3);
-    border-width: 1px;
-    border-style: solid;
-    border-color: rgba(255, 255, 255, 0.2);
+/* ---------- main area */
+
+main {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 12px;
+  padding: 12px;
+  min-height: 0;
 }
 
-#colorbox {
-    margin: 0 0 1% 0;
-    padding: 1% 1% 1% 1%;
-    height: 20%;
+#canvas {
+  position: relative;
+  background-color: #fff;
+  border: 1px solid #000;
+  cursor: default;
+  user-select: none;
+  overflow: hidden;
+}
+
+#canvas.grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.06) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+
+#canvas svg { display: block; }
+#canvas.tool-draw,
+#canvas.tool-draw * { cursor: crosshair; }
+#canvas.tool-move .shape { cursor: move; }
+#canvas.tool-edit .shape { cursor: pointer; }
+#canvas.on-handle,
+#canvas.on-handle * { cursor: grab; }
+#canvas.dragging,
+#canvas.dragging * { cursor: grabbing; }
+
+/* ---------- side panel */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.panel section {
+  padding: 10px 12px;
+  background: #2b2b2b;
+  border: 1px solid #555;
+  border-radius: 4px;
+}
+
+.panel section.grow {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+}
+
+#details {
+  max-height: 30%;
+  overflow-y: auto;
+}
+
+.panel h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #aaa;
+}
+
+.muted { color: #999; }
+.panel p { margin: 0 0 8px; }
+
+.field {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.field input[type=color] {
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #666;
+  background: none;
+  cursor: pointer;
+}
+
+.field output {
+  text-align: right;
+  font-size: 12px;
+  color: #bbb;
 }
 
 #polylist {
-    margin: 0 0 1% 0;
-    padding: 1% 1% 1% 1%;
-    overflow-y: scroll;
-    height: 30%;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-#menubox {
-    float: right;
-    clear: right;
-    width: 20%;
-    height: 90%;
-    font-size: 0.5em;
+#polylist li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  cursor: pointer;
 }
 
-#databox {
-    font-size: 0.6em;
-    float: left;
-    margin-top: 1%;
+#polylist li:hover { background: #3a3a3a; }
+#polylist li.selected { background: #eee; color: #000; }
+#polylist li.selected .muted { color: #555; }
+
+.swatch {
+  width: 16px;
+  height: 16px;
+  border: 3px solid;
+  border-radius: 3px;
+  flex: none;
 }
 
-#picturebox {
-    float: left;
-    background-color: #FFF;
-    width: 75%;
-    height: 90%;
-    cursor: crosshair;
+#polylist .name { flex: 1; }
+
+#polylist .remove {
+  padding: 0 6px;
+  background: none;
+  border: none;
+  color: #e55;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+#polylist .remove:hover { color: #f88; }
+
+#details-points {
+  margin: 0;
+  padding-left: 28px;
+  font-size: 12px;
 }
 
+/* ---------- status bar */
+
+.statusbar {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: #222;
+  border-top: 1px solid #000;
+  font-size: 13px;
+}
+
+#hint.flash { color: #ffd54a; }
+#coords { color: #aaa; white-space: pre; }
+
+.field input[type=range] {
+  width: 100%;
+  min-width: 0;
+}

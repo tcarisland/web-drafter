@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Drafter</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="toolbar">
+    <span class="brand">Web Drafter</span>
+    <div class="tools" role="group" aria-label="Tools">
+      <button data-tool="move" title="Move polygons (V)">Move <kbd>V</kbd></button>
+      <button data-tool="draw" title="Draw polygons (P)">Draw <kbd>P</kbd></button>
+      <button data-tool="edit" title="Edit vertices (A)">Edit <kbd>A</kbd></button>
+    </div>
+    <span class="sep"></span>
+    <button id="btn-finish" title="Finish the polygon (Enter or double-click)">Finish</button>
+    <button id="btn-cancel" title="Cancel the polygon (Esc)">Cancel</button>
+    <button id="btn-undo" title="Undo (Cmd/Ctrl+Z)">Undo <kbd>⌘Z</kbd></button>
+    <button id="btn-delete" title="Delete the selected polygon (Delete)">Delete <kbd>Del</kbd></button>
+    <span class="sep"></span>
+    <label class="check"><input type="checkbox" id="snap" checked> Snap to grid</label>
+    <span class="spacer"></span>
+    <button id="btn-clear">Clear all</button>
+    <button id="btn-export" class="primary">Export SVG</button>
+  </header>
+
+  <main>
+    <div id="canvas" class="grid"></div>
+
+    <aside class="panel">
+      <section>
+        <h2>Style</h2>
+        <p class="muted" id="style-target"></p>
+        <div class="field"><span>Fill</span><input type="color" id="fill"></div>
+        <div class="field"><span>Fill opacity</span><input type="range" id="fill-opacity" min="0" max="1" step="0.05"><output for="fill-opacity"></output></div>
+        <div class="field"><span>Stroke</span><input type="color" id="stroke"></div>
+        <div class="field"><span>Stroke opacity</span><input type="range" id="stroke-opacity" min="0" max="1" step="0.05"><output for="stroke-opacity"></output></div>
+        <div class="field"><span>Stroke width</span><input type="range" id="stroke-width" min="0" max="20" step="1"><output for="stroke-width"></output></div>
+      </section>
+
+      <section class="grow">
+        <h2>Polygons</h2>
+        <p class="muted" id="empty">None yet. Click on the canvas to start one.</p>
+        <ul id="polylist"></ul>
+      </section>
+
+      <section id="details" hidden>
+        <h2 id="details-title"></h2>
+        <ol id="details-points"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="hint"></span>
+    <span id="coords"></span>
+  </footer>
+
+  <script src="js/svg.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
