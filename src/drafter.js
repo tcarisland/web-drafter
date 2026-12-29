@@ -81,6 +81,7 @@ const TEMPLATE = `
     <button type="button" class="wd-btn-finish" title="Finish the shape (Enter or double-click)">Finish</button>
     <button type="button" class="wd-btn-cancel" title="Cancel the shape (Esc)">Cancel</button>
     <button type="button" class="wd-btn-undo" title="Undo (Cmd/Ctrl+Z)">Undo</button>
+    <button type="button" class="wd-btn-redo" title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button>
     <button type="button" class="wd-btn-delete" title="Delete the selection (Delete)">Delete</button>
     <button type="button" class="wd-btn-copy" title="Copy the selected shapes (Cmd/Ctrl+C)">Copy</button>
     <button type="button" class="wd-btn-paste" title="Paste (Cmd/Ctrl+V)">Paste</button>
@@ -178,6 +179,7 @@ export function createDrafter(root, options = {}) {
     style: { fill: '#ffcc00', fillOpacity: 0.5, stroke: '#cc00cc', strokeOpacity: 1, strokeWidth: 2 }
   };
   const history = [];   // snapshots for undo
+  const redoStack = [];
   let clipboard = null; // { shapes, pastes }
   let pointer = null;   // { raw, pos, shift, alt } while the mouse is over the canvas or dragging
   let drag = null;      // active drag, see the mousedown handlers
@@ -423,11 +425,16 @@ export function createDrafter(root, options = {}) {
     return best;
   }
 
-  function pushHistory() {
-    history.push(JSON.stringify({
+  function snapshot() {
+    return JSON.stringify({
       shapes: state.shapes, current: state.current, selection: state.selection,
       nodeSel: state.nodeSel, nextId: state.nextId
-    }));
+    });
+  }
+
+  function pushHistory(before = snapshot()) {
+    redoStack.length = 0;
+    history.push(before);
     if (history.length > HISTORY_LIMIT) history.shift();
   }
 
@@ -920,12 +927,15 @@ export function createDrafter(root, options = {}) {
     flash('Pasted ' + plural(ids.length, 'shape') + '.');
   }
 
-  // ---------------------------------------------------------------- actions: undo and export
+  // ---------------------------------------------------------------- actions: undo, redo and export
 
-  function undo() {
-    if (!history.length || drag) return;
-    const snap = JSON.parse(history.pop());
-    Object.assign(state, snap);
+  function undo() { restoreHistory(history, redoStack); }
+  function redo() { restoreHistory(redoStack, history); }
+
+  function restoreHistory(from, to) {
+    if (!from.length || drag) return;
+    to.push(snapshot());
+    Object.assign(state, JSON.parse(from.pop()));
     state.handleSel = [];
     hover = null;
     clearTimeout(flashTimer);
@@ -1244,6 +1254,7 @@ export function createDrafter(root, options = {}) {
     $('btn-finish').disabled = !c || !canClose(c.nodes);
     $('btn-cancel').disabled = !c;
     $('btn-undo').disabled = !history.length;
+    $('btn-redo').disabled = !redoStack.length;
     $('btn-delete').disabled = !state.selection.length && !state.nodeSel.length && !state.handleSel.length;
     $('btn-copy').disabled = !state.selection.length;
     $('btn-paste').disabled = !clipboard || !!c;
@@ -1416,7 +1427,6 @@ export function createDrafter(root, options = {}) {
         const s = findShape(Number(id));
         if (s) s.nodes = clone(d.orig[id]);
       });
-      if (d.moved && !d.historyDone) history.pop();
     }
     if ('pivotBefore' in d) pivot = d.pivotBefore;
     render();
@@ -1509,7 +1519,11 @@ export function createDrafter(root, options = {}) {
     if (!drag.moved) {
       if (dist(p.raw, drag.startRaw) < DRAG_THRESHOLD) return;
       drag.moved = true;
-      if (!drag.historyDone && drag.type !== 'marquee') pushHistory();
+      if (!drag.historyDone && drag.type !== 'marquee') {
+        // A cancelled drag must leave both history stacks intact.
+        if (drag.orig) drag.before = snapshot();
+        else pushHistory();
+      }
     }
 
     if (drag.type === 'marquee') {
@@ -1656,6 +1670,7 @@ export function createDrafter(root, options = {}) {
     if (!drag) return;
     const d = drag;
     drag = null;
+    if (d.before) pushHistory(d.before);
     if (d.type === 'pen' && d.closing) {
       finish({ noHistory: d.moved });
       return;
@@ -1768,7 +1783,8 @@ export function createDrafter(root, options = {}) {
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (mod && !e.altKey) {
-      if (key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+      if (key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+      if (key === 'y' && e.ctrlKey && !e.shiftKey) { e.preventDefault(); redo(); }
       if (drag) return;
       // copy and cut only take over when shapes are selected, so text can still be copied
       if (key === 'c' && copySelection(false)) e.preventDefault();
@@ -1808,6 +1824,7 @@ export function createDrafter(root, options = {}) {
   $('btn-finish').addEventListener('click', () => finish());
   $('btn-cancel').addEventListener('click', cancel);
   $('btn-undo').addEventListener('click', undo);
+  $('btn-redo').addEventListener('click', redo);
   $('btn-delete').addEventListener('click', deleteSelection);
   $('btn-copy').addEventListener('click', () => copySelection(false));
   $('btn-paste').addEventListener('click', paste);
